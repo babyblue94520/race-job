@@ -158,6 +158,22 @@ scheduler.add(RaceJob.builder()
 
 ---
 
+## 取得任務運作統計
+
+注入 `RaceJobScheduler` 後，透過 `getMetricsProvider().getStats()` 讀取本節點的唯讀統計快照。應用程式可定期讀取快照，並自行轉成 Micrometer、Prometheus 或其他監控系統的指標。自訂 scheduler 可透過覆寫 `getMetricsProvider()` 提供統計，預設回傳 `null`。
+
+| 資料 | 說明 |
+| --- | --- |
+| `schedulerRunning` | 本機排程 executor 是否正在運作 |
+| `reloadErrorCount`、`heartbeatErrorCount`、`executionErrorCount` | 本機重新載入、心跳更新及執行流程錯誤的累計次數 |
+| `jobs` | 依任務的 `group` 和 `name` 提供目前本機追蹤的任務統計 |
+| 每個任務的 `runningCount`、`successCount`、`failureCount` | 正在執行的 handler 數，以及 handler 成功、失敗的累計次數 |
+| 每個任務的 `totalDurationNanos`、`lastCompletedTime`、`lastSuccessTime` | handler 的累計耗時（奈秒）、最近完成及最近成功時間（Unix epoch 毫秒，尚未發生時為 0） |
+
+只有取得執行權並實際呼叫 handler 的節點會累計該次執行。若 handler 成功但資料庫寫回失敗，handler 成功次數和執行流程錯誤次數都會增加。任務從本機排程器移除後，其統計也會移除。統計保存在記憶體中，重啟後重新累計。
+
+---
+
 ## 💾 資料庫結構 (MySQL)
 
 ```sql

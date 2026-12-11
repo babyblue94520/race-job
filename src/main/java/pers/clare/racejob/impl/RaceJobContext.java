@@ -18,6 +18,8 @@ class RaceJobContext {
     private volatile boolean running = false;
     private volatile long scheduleVersion = 0;
 
+    private final RaceJobMetricsCollector.JobMetrics metrics = new RaceJobMetricsCollector.JobMetrics();
+
     void updateJob(@NonNull RaceJob job) {
         this.job = job;
         if (Objects.equals(this.cron, this.job.getCron())

@@ -3,6 +3,7 @@ package pers.clare.racejob;
 
 import org.springframework.lang.NonNull;
 import pers.clare.racejob.function.RaceJobHandler;
+import pers.clare.racejob.metrics.RaceJobMetricsProvider;
 import pers.clare.racejob.vo.RaceJob;
 import pers.clare.racejob.vo.RaceJobKey;
 
@@ -12,6 +13,11 @@ import java.util.List;
 public interface RaceJobScheduler {
 
     String getInstance();
+
+    /** Returns the local statistics provider, or null if this implementation does not collect statistics. */
+    default RaceJobMetricsProvider getMetricsProvider() {
+        return null;
+    }
 
     @NonNull
     List<RaceJob> findAll();

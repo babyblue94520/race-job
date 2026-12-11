@@ -16,6 +16,7 @@ import pers.clare.racejob.constant.RaceEventType;
 import pers.clare.racejob.constant.RaceJobState;
 import pers.clare.racejob.exception.RaceJobException;
 import pers.clare.racejob.function.RaceJobHandler;
+import pers.clare.racejob.metrics.RaceJobMetricsProvider;
 import pers.clare.racejob.util.JobUtil;
 import pers.clare.racejob.vo.RaceJob;
 import pers.clare.racejob.vo.RaceJobKey;
@@ -40,7 +41,10 @@ public class RaceJobSchedulerImpl implements RaceJobScheduler, InitializingBean,
 
     private final ConcurrentMap<String, ConcurrentMap<RaceJobKey, RaceJobKey>> dependsJobsMap = new ConcurrentHashMap<>();
 
-    private final AtomicInteger executingCount = new AtomicInteger();
+    private final AtomicInteger executionAttemptsInFlight = new AtomicInteger();
+
+    private final RaceJobMetricsCollector metrics = new RaceJobMetricsCollector(jobContextMap,
+            () -> !isScheduleUnavailable());
 
     private final RaceJobProperties properties;
 
@@ -48,7 +52,7 @@ public class RaceJobSchedulerImpl implements RaceJobScheduler, InitializingBean,
 
     private final RaceJobEventBus eventBus;
 
-    private ScheduledExecutorService executor;
+    private volatile ScheduledExecutorService executor;
 
     private volatile boolean destroyed = false;
 
@@ -107,6 +111,11 @@ public class RaceJobSchedulerImpl implements RaceJobScheduler, InitializingBean,
     @Override
     public String getInstance() {
         return properties.getInstance();
+    }
+
+    @Override
+    public RaceJobMetricsProvider getMetricsProvider() {
+        return metrics;
     }
 
     @Override
@@ -189,10 +198,15 @@ public class RaceJobSchedulerImpl implements RaceJobScheduler, InitializingBean,
      */
     private void updateActiveTime() {
         long now = System.currentTimeMillis();
-        for (RaceJobContext jobContext : jobContextMap.values()) {
-            if (!jobContext.isRunning()) continue;
-            var job = jobContext.getJob();
-            jobStore.updateActive(getInstance(), job, now);
+        try {
+            for (RaceJobContext jobContext : jobContextMap.values()) {
+                if (!jobContext.isRunning()) continue;
+                var job = jobContext.getJob();
+                jobStore.updateActive(getInstance(), job, now);
+            }
+        } catch (RuntimeException e) {
+            metrics.recordHeartbeatError();
+            throw e;
         }
     }
 
@@ -230,6 +244,7 @@ public class RaceJobSchedulerImpl implements RaceJobScheduler, InitializingBean,
             }
             clearNotExists(jobs);
         } catch (Exception e) {
+            metrics.recordReloadError();
             log.error(e.getMessage(), e);
         }
     }
@@ -311,7 +326,7 @@ public class RaceJobSchedulerImpl implements RaceJobScheduler, InitializingBean,
 
         delayExecute();
 
-        executingCount.getAndIncrement();
+        executionAttemptsInFlight.incrementAndGet();
         boolean executed = false;
         long startTime = System.currentTimeMillis();
         try {
@@ -338,8 +353,13 @@ public class RaceJobSchedulerImpl implements RaceJobScheduler, InitializingBean,
 
             jobContext.start();
             try {
-                jobHandler.execute(job);
-                executed = true;
+                long handlerStartNanos = metrics.startHandler(jobContext);
+                try {
+                    jobHandler.execute(job);
+                    executed = true;
+                } finally {
+                    metrics.finishHandler(jobContext, executed, handlerStartNanos);
+                }
             } catch (Exception e) {
                 if (Boolean.TRUE.equals(properties.getAbortOnError())) {
                     jobHandlerMap.remove(job.getKey());
@@ -350,10 +370,11 @@ public class RaceJobSchedulerImpl implements RaceJobScheduler, InitializingBean,
             jobStore.finish(instance, job.toKey(), System.currentTimeMillis());
             return true;
         } catch (Exception e) {
+            metrics.recordExecutionError();
             log.error(e.getMessage(), e);
         } finally {
             jobContext.end();
-            executingCount.getAndDecrement();
+            executionAttemptsInFlight.decrementAndGet();
             if (executed) handleJobCompletion(job.toKey(), startTime);
         }
         return false;
@@ -431,7 +452,7 @@ public class RaceJobSchedulerImpl implements RaceJobScheduler, InitializingBean,
      * Calculate the delay time based on the CPU usage rate and the number of currently executed tasks
      */
     private void delayExecute() {
-        int count = executingCount.get();
+        int count = executionAttemptsInFlight.get();
         if (count == 0) return;
         long delay = (long) (count * 10L + (getCpuUsage() * 100));
         if (delay > 100) {
