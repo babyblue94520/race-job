@@ -2,7 +2,6 @@ package pers.clare.racejob.impl;
 
 import lombok.Getter;
 import lombok.extern.log4j.Log4j2;
-import org.springframework.lang.NonNull;
 import pers.clare.racejob.vo.RaceJob;
 
 import java.util.Objects;
@@ -20,7 +19,7 @@ class RaceJobContext {
 
     private final RaceJobMetricsCollector.JobMetrics metrics = new RaceJobMetricsCollector.JobMetrics();
 
-    void updateJob(@NonNull RaceJob job) {
+    void updateJob(RaceJob job) {
         this.job = job;
         if (Objects.equals(this.cron, this.job.getCron())
             && Objects.equals(this.timezone, this.job.getTimezone())

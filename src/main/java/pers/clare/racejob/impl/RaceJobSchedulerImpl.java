@@ -5,7 +5,6 @@ import lombok.extern.log4j.Log4j2;
 import org.springframework.beans.factory.DisposableBean;
 import org.springframework.beans.factory.InitializingBean;
 import org.springframework.boot.CommandLineRunner;
-import org.springframework.lang.NonNull;
 import org.springframework.scheduling.concurrent.CustomizableThreadFactory;
 import org.springframework.util.StringUtils;
 import pers.clare.racejob.RaceJobEventBus;
@@ -56,11 +55,11 @@ public class RaceJobSchedulerImpl implements RaceJobScheduler, InitializingBean,
 
     private volatile boolean destroyed = false;
 
-    public RaceJobSchedulerImpl(@NonNull RaceJobProperties properties, @NonNull RaceJobStore jobStore) {
+    public RaceJobSchedulerImpl(RaceJobProperties properties, RaceJobStore jobStore) {
         this(properties, jobStore, null);
     }
 
-    public RaceJobSchedulerImpl(@NonNull RaceJobProperties properties, @NonNull RaceJobStore jobStore, RaceJobEventBus eventBus) {
+    public RaceJobSchedulerImpl(RaceJobProperties properties, RaceJobStore jobStore, RaceJobEventBus eventBus) {
         this.properties = properties;
         this.jobStore = jobStore;
         this.eventBus = eventBus;

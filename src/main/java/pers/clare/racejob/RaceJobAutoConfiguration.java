@@ -1,10 +1,10 @@
 package pers.clare.racejob;
 
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.lang.Nullable;
 import pers.clare.racejob.impl.JdbcRaceJobStoreImpl;
 import pers.clare.racejob.impl.RaceJobSchedulerImpl;
 
@@ -14,13 +14,18 @@ import javax.sql.DataSource;
 @ConditionalOnBean(RaceJobProperties.class)
 public class RaceJobAutoConfiguration {
 
-    @Bean
+    @Bean("raceJobScheduler")
     @ConditionalOnMissingBean(RaceJobScheduler.class)
-    public RaceJobScheduler raceJobScheduler(
+    RaceJobScheduler configureRaceJobScheduler(
             RaceJobProperties jobProperties
             , RaceJobStore jobStore
-            , @Nullable RaceJobEventBus jobEventService
+            , ObjectProvider<RaceJobEventBus> jobEventService
     ) {
+        return raceJobScheduler(jobProperties, jobStore, jobEventService.getIfAvailable());
+    }
+
+    public RaceJobScheduler raceJobScheduler(RaceJobProperties jobProperties, RaceJobStore jobStore,
+                                             RaceJobEventBus jobEventService) {
         return new RaceJobSchedulerImpl(jobProperties, jobStore, jobEventService);
     }
 
