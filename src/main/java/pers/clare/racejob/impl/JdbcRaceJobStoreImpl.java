@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.log4j.Log4j2;
 import org.springframework.beans.factory.InitializingBean;
 import pers.clare.racejob.RaceJobStore;
+import pers.clare.racejob.RaceJobProperties;
 import pers.clare.racejob.constant.RaceJobState;
 import pers.clare.racejob.exception.RaceJobException;
 import pers.clare.racejob.util.DataSourceSchemaUtil;
@@ -58,9 +59,18 @@ public class JdbcRaceJobStoreImpl implements RaceJobStore, InitializingBean {
     private static final ObjectMapper om = new ObjectMapper();
 
     private final DataSource dataSource;
+    private final int lockQueryTimeoutSeconds;
 
     public JdbcRaceJobStoreImpl(DataSource dataSource) {
+        this(dataSource, RaceJobProperties.DEFAULT_LOCK_QUERY_TIMEOUT_SECONDS);
+    }
+
+    public JdbcRaceJobStoreImpl(DataSource dataSource, int lockQueryTimeoutSeconds) {
+        if (lockQueryTimeoutSeconds < 0) {
+            throw new IllegalArgumentException("lockQueryTimeoutSeconds must be zero or positive");
+        }
         this.dataSource = dataSource;
+        this.lockQueryTimeoutSeconds = lockQueryTimeoutSeconds;
     }
 
     @Override
@@ -177,38 +187,32 @@ public class JdbcRaceJobStoreImpl implements RaceJobStore, InitializingBean {
 
     @Override
     public int release(String instance, RaceJobKey jobKey, long nextTime) {
-        return executeUpdate(UPDATE_RELEASE, RaceJobState.WAITING, instance, jobKey.getGroup(), jobKey.getName(), RaceJobState.EXECUTING, nextTime);
+        return executeLockUpdate(UPDATE_RELEASE, RaceJobState.WAITING, instance, jobKey.getGroup(), jobKey.getName(),
+                RaceJobState.EXECUTING, nextTime);
     }
 
     @Override
     public int compete(String instance, RaceJobKey jobKey, long nextTime, long startTime) {
-        Connection connection = null;
-        try {
-            connection = dataSource.getConnection();
-            PreparedStatement ps = connection.prepareStatement(UPDATE_EXECUTING);
-            setValue(ps, RaceJobState.EXECUTING, nextTime, startTime, startTime, instance, jobKey.getGroup(), jobKey.getName(), RaceJobState.WAITING, nextTime);
-            return ps.executeUpdate();
-        } catch (Exception e) {
-            log.error(e.getMessage(), e);
-            throw new RaceJobException(e);
-        } finally {
-            close(connection);
-        }
+        return executeLockUpdate(UPDATE_EXECUTING, RaceJobState.EXECUTING, nextTime, startTime, startTime, instance,
+                jobKey.getGroup(), jobKey.getName(), RaceJobState.WAITING, nextTime);
     }
 
     @Override
     public int compete(String instance, RaceJobKey jobKey, long startTime) {
-        Connection connection = null;
-        try {
-            connection = dataSource.getConnection();
-            PreparedStatement ps = connection.prepareStatement(UPDATE_EXECUTING_BY_START_TIME);
-            setValue(ps, startTime, instance, jobKey.getGroup(), jobKey.getName(), startTime);
+        return executeLockUpdate(UPDATE_EXECUTING_BY_START_TIME, startTime, instance, jobKey.getGroup(),
+                jobKey.getName(), startTime);
+    }
+
+    private int executeLockUpdate(String sql, Object... parameters) {
+        try (Connection connection = dataSource.getConnection();
+             PreparedStatement ps = connection.prepareStatement(sql)) {
+            if (lockQueryTimeoutSeconds > 0) {
+                ps.setQueryTimeout(lockQueryTimeoutSeconds);
+            }
+            setValue(ps, parameters);
             return ps.executeUpdate();
         } catch (Exception e) {
-            log.error(e.getMessage(), e);
             throw new RaceJobException(e);
-        } finally {
-            close(connection);
         }
     }
 

@@ -77,11 +77,15 @@ JHS_Execute -->|Update next_run_time / status| DB
       instance: raceJobScheduler
       reload-interval: 60000
       thread-count: 20 # default processors * 2
+      lock-query-timeout-seconds: 3 # JDBC timeout for acquiring or reclaiming a lock (0 disables it)
       check-wait-time: 1000 # Wait time to check if a job is being processed
       update-active-interval: 60000 # The running job periodically updates its last active timestamp
       execution-enabled: true # If false, the scheduler engine will NOT start
       abort-on-error: true # If true, aborts the task on exception
     ```
+
+    Applications that define their own JDBC job store can pass the setting to
+    `new JdbcRaceJobStoreImpl(dataSource, properties.getLockQueryTimeoutSeconds())`.
 
 3. Enable Race Job
 

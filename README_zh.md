@@ -77,11 +77,14 @@ race-job:
   instance: raceJobScheduler     # 實例名稱
   reload-interval: 60000         # 資料庫同步週期
   thread-count: 20               # 任務執行緒池大小
+  lock-query-timeout-seconds: 3   # 搶鎖及回收逾期鎖的 JDBC SQL 逾時，0 表示停用
   check-wait-time: 1000          # 任務搶佔後的等待確認時間
   update-active-interval: 60000  # 執行中任務的活性檢索頻率
   execution-enabled: true        # 是否開啟任務執行引擎 (全域開關)
   abort-on-error: true           # 發生異常時是否自動移除 Handler
 ```
+
+自行建立 JDBC job store 時，可用 `new JdbcRaceJobStoreImpl(dataSource, properties.getLockQueryTimeoutSeconds())` 套用設定。
 
 ### 3. 啟用 Race Job
 

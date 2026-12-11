@@ -13,10 +13,14 @@ import java.time.Duration;
 @ConfigurationProperties(prefix = RaceJobProperties.PREFIX)
 public class RaceJobProperties {
     public static final String PREFIX = "race-job";
+    public static final int DEFAULT_LOCK_QUERY_TIMEOUT_SECONDS = 3;
 
     private String instance = "raceJobScheduler";
 
     private Integer threadCount = 1;
+
+    /** JDBC timeout in seconds for statements that acquire or reclaim a job lock. Zero disables it. */
+    private int lockQueryTimeoutSeconds = DEFAULT_LOCK_QUERY_TIMEOUT_SECONDS;
 
     /**
      * Setting it to false will cause the scheduler to not execute any tasks. default true.

@@ -24,11 +24,13 @@ public class RaceJobAutoConfiguration {
         return new RaceJobSchedulerImpl(jobProperties, jobStore, jobEventService);
     }
 
-    @Bean
+    @Bean("jobStore")
     @ConditionalOnMissingBean(RaceJobStore.class)
-    public RaceJobStore jobStore(
-            DataSource dataSource
-    ) {
+    RaceJobStore configureJobStore(DataSource dataSource, RaceJobProperties properties) {
+        return new JdbcRaceJobStoreImpl(dataSource, properties.getLockQueryTimeoutSeconds());
+    }
+
+    public RaceJobStore jobStore(DataSource dataSource) {
         return new JdbcRaceJobStoreImpl(dataSource);
     }
 }
