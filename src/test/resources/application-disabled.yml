@@ -1,6 +1,6 @@
 spring:
   datasource:
-    url: jdbc:h2:tcp://localhost:9999/mem:mydb
+    url: jdbc:h2:mem:race_job_disabled
     driverClassName: org.h2.Driver
     username: sa
     password: 123456

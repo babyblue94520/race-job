@@ -6,7 +6,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.context.ActiveProfiles;
-import pers.clare.h2.H2Application;
 import pers.clare.racejob.RaceJobScheduler;
 import pers.clare.racejob.vo.RaceJob;
 import pers.clare.test.ApplicationTest2;
@@ -39,10 +38,6 @@ class RaceJobSchedulerClusterTest {
 
     private void assertRange(Integer min, Integer max, Integer count) {
         assertTrue(count >= min && count <= max, () -> String.format("count: %d", count));
-    }
-
-    {
-        H2Application.main(null);
     }
 
     private final String tag = "job";

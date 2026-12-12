@@ -5,7 +5,6 @@ import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.ActiveProfiles;
-import pers.clare.h2.H2Application;
 import pers.clare.racejob.RaceJobScheduler;
 import pers.clare.racejob.vo.RaceJob;
 import pers.clare.test.ApplicationTest2;
@@ -39,10 +38,6 @@ class RaceJobSchedulerSingleTest {
 
     private void assertGreaterZero(Integer count) {
         assertTrue(count > 0, () -> String.format("count: %d", count));
-    }
-
-    {
-        H2Application.main(null);
     }
 
     private final String tag = String.valueOf(System.currentTimeMillis());

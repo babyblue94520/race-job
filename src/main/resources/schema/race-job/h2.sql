@@ -11,7 +11,7 @@ create table if not exists race_job
     `depends_key`           varchar(100)    not null default '',
     `prev_time`             bigint          not null default 0,
     `next_time`             bigint          not null default 0,
-    `enabled`               tinyint         not null default 1,
+    `enabled`               boolean         not null default true,
     `state`                 int             not null default 0,
     `start_time`            bigint          not null default 0,
     `end_time`              bigint          not null default 0,

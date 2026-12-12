@@ -5,7 +5,6 @@ import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.ActiveProfiles;
-import pers.clare.h2.H2Application;
 import pers.clare.racejob.RaceJobScheduler;
 import pers.clare.racejob.vo.RaceJob;
 import pers.clare.test.ApplicationTest2;
@@ -45,9 +44,6 @@ class RaceJobSchedulerDisabledTest {
 
     @BeforeAll
     void setup() {
-        // Ensure H2 Server is running if the profile requires it
-        H2Application.main(null);
-        
         jobScheduler.add(job);
         jobScheduler.add(afterJob);
         jobRegister.registerHandlers();
