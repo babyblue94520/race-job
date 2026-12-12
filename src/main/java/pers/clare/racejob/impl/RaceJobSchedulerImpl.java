@@ -52,6 +52,7 @@ public class RaceJobSchedulerImpl implements RaceJobScheduler, InitializingBean,
     private final RaceJobEventBus eventBus;
 
     private volatile ScheduledExecutorService executor;
+    private ScheduledExecutorService heartbeatExecutor;
 
     private volatile boolean destroyed = false;
 
@@ -75,6 +76,7 @@ public class RaceJobSchedulerImpl implements RaceJobScheduler, InitializingBean,
     @Override
     public void destroy() {
         destroyed = true;
+        if (heartbeatExecutor != null) heartbeatExecutor.shutdownNow();
         if (executor == null) return;
         log.info("Shutdown...");
         executor.shutdownNow();
@@ -86,7 +88,9 @@ public class RaceJobSchedulerImpl implements RaceJobScheduler, InitializingBean,
         if (Boolean.FALSE.equals(properties.getExecutionEnabled())) return;
         executor = Executors.newScheduledThreadPool(properties.getThreadCount(), new CustomizableThreadFactory("race-job-"));
         executor.scheduleAtFixedRate(this::reload, 0, properties.getReloadInterval().toMillis(), TimeUnit.MILLISECONDS);
-        executor.scheduleAtFixedRate(this::updateActiveTime, properties.getUpdateActiveInterval().toMillis(), properties.getUpdateActiveInterval().toMillis(), TimeUnit.MILLISECONDS);
+        heartbeatExecutor = Executors.newSingleThreadScheduledExecutor(new CustomizableThreadFactory("race-job-heartbeat-"));
+        long interval = properties.getUpdateActiveInterval().toMillis();
+        heartbeatExecutor.scheduleAtFixedRate(this::updateActiveTime, interval, interval, TimeUnit.MILLISECONDS);
     }
 
     private boolean isScheduleUnavailable() {
@@ -196,16 +200,15 @@ public class RaceJobSchedulerImpl implements RaceJobScheduler, InitializingBean,
      * Update running job active time.
      */
     private void updateActiveTime() {
-        long now = System.currentTimeMillis();
-        try {
-            for (RaceJobContext jobContext : jobContextMap.values()) {
-                if (!jobContext.isRunning()) continue;
-                var job = jobContext.getJob();
-                jobStore.updateActive(getInstance(), job, now);
+        for (RaceJobContext jobContext : jobContextMap.values()) {
+            Long claimTime = jobContext.getClaimTime();
+            if (claimTime == null) continue;
+            try {
+                jobStore.updateActive(getInstance(), jobContext.getJob(), claimTime, System.currentTimeMillis());
+            } catch (RuntimeException e) {
+                metrics.recordHeartbeatError();
+                log.error(e.getMessage(), e);
             }
-        } catch (RuntimeException e) {
-            metrics.recordHeartbeatError();
-            throw e;
         }
     }
 
@@ -318,39 +321,40 @@ public class RaceJobSchedulerImpl implements RaceJobScheduler, InitializingBean,
      */
     private boolean doExecute(RaceJobContext jobContext, Long executeTime) {
         if (Boolean.FALSE.equals(properties.getExecutionEnabled())) return false;
-        if (jobContext.isRunning()) return true;
         RaceJob job = jobContext.getJob();
         RaceJobHandler jobHandler = jobHandlerMap.get(job.getKey());
         if (jobHandler == null) return true;
+        if (!jobContext.tryExecute()) return true;
 
-        delayExecute();
-
-        executionAttemptsInFlight.incrementAndGet();
         boolean executed = false;
-        long startTime = System.currentTimeMillis();
+        int otherAttempts = executionAttemptsInFlight.getAndIncrement();
         try {
+            delayExecute(otherAttempts);
+            long startTime = System.currentTimeMillis();
+            long claimTime = executeTime == null ? startTime : executeTime;
             String instance = getInstance();
+            RaceJobKey jobKey = job.toKey();
 
-            RaceJobStatus jobStatus = jobStore.getStatus(instance, job.toKey());
+            RaceJobStatus jobStatus = jobStore.getStatus(instance, jobKey);
             if (jobStatus == null) return false;
+            long activeInterval = properties.getUpdateActiveInterval().toMillis();
+            long activeBefore = startTime - activeInterval - activeInterval / 2;
 
             int compete;
             if (executeTime == null) {
                 long nextTime = getNextTime(job);
                 if (Objects.equals(RaceJobState.EXECUTING, jobStatus.getState())) {
-                    var activeInterval = properties.getUpdateActiveInterval().toMillis();
-                    var checkTime = jobStatus.getLastActiveTime() + (activeInterval * 1.5);
-                    if (startTime < checkTime) return true;
-                    int count = jobStore.release(instance, job.toKey(), nextTime);
-                    if (count == 0) return true;
+                    if (jobStatus.getLastActiveTime() > activeBefore) return true;
+                    compete = jobStore.reclaim(instance, jobKey, nextTime, startTime, activeBefore);
+                } else {
+                    compete = jobStore.compete(instance, jobKey, nextTime, startTime);
                 }
-                compete = jobStore.compete(instance, job.toKey(), nextTime, startTime);
             } else {
-                compete = jobStore.compete(instance, job.toKey(), executeTime);
+                compete = jobStore.competeRequested(instance, jobKey, claimTime, startTime, activeBefore);
             }
             if (compete == 0) return true;
 
-            jobContext.start();
+            jobContext.start(claimTime);
             try {
                 long handlerStartNanos = metrics.startHandler(jobContext);
                 try {
@@ -361,22 +365,26 @@ public class RaceJobSchedulerImpl implements RaceJobScheduler, InitializingBean,
                 }
             } catch (Exception e) {
                 if (Boolean.TRUE.equals(properties.getAbortOnError())) {
-                    jobHandlerMap.remove(job.getKey());
+                    jobHandlerMap.remove(job.getKey(), jobHandler);
                 }
                 log.error(e.getMessage(), e);
             }
 
-            jobStore.finish(instance, job.toKey(), System.currentTimeMillis());
-            return true;
+            int finished = jobStore.finish(instance, jobKey, claimTime, System.currentTimeMillis());
+            if (finished == 0) {
+                metrics.recordExecutionError();
+                log.warn("Job {} no longer owns execution {}", jobKey, claimTime);
+            } else if (executed) {
+                handleJobCompletion(jobKey, startTime);
+            }
         } catch (Exception e) {
             metrics.recordExecutionError();
             log.error(e.getMessage(), e);
         } finally {
             jobContext.end();
             executionAttemptsInFlight.decrementAndGet();
-            if (executed) handleJobCompletion(job.toKey(), startTime);
         }
-        return false;
+        return true;
     }
 
     private long getNextTime(RaceJob job) {
@@ -450,8 +458,7 @@ public class RaceJobSchedulerImpl implements RaceJobScheduler, InitializingBean,
     /**
      * Calculate the delay time based on the CPU usage rate and the number of currently executed tasks
      */
-    private void delayExecute() {
-        int count = executionAttemptsInFlight.get();
+    private void delayExecute(int count) {
         if (count == 0) return;
         long delay = (long) (count * 10L + (getCpuUsage() * 100));
         if (delay > 100) {

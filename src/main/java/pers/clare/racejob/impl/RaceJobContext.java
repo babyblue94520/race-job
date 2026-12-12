@@ -6,15 +6,17 @@ import pers.clare.racejob.vo.RaceJob;
 
 import java.util.Objects;
 import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 @Log4j2
 @Getter
 class RaceJobContext {
-    private RaceJob job;
+    private volatile RaceJob job;
     private ScheduledFuture<?> future;
     private volatile String cron;
     private volatile String timezone;
-    private volatile boolean running = false;
+    private final AtomicBoolean executing = new AtomicBoolean();
+    private volatile Long claimTime;
     private volatile long scheduleVersion = 0;
 
     private final RaceJobMetricsCollector.JobMetrics metrics = new RaceJobMetricsCollector.JobMetrics();
@@ -61,11 +63,16 @@ class RaceJobContext {
         this.future = future;
     }
 
-    void start() {
-        running = true;
+    boolean tryExecute() {
+        return executing.compareAndSet(false, true);
+    }
+
+    void start(long claimTime) {
+        this.claimTime = claimTime;
     }
 
     void end() {
-        running = false;
+        claimTime = null;
+        executing.set(false);
     }
 }

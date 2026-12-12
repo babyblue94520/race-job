@@ -41,13 +41,20 @@ public class JdbcRaceJobStoreImpl implements RaceJobStore, InitializingBean {
 
     private static final String UPDATE_ACTIVE = "UPDATE race_job SET last_active_time=? WHERE `instance` = ? AND `group` = ? AND `name` = ?";
 
+    private static final String UPDATE_OWNED_ACTIVE = UPDATE_ACTIVE + " AND state = ? AND start_time = ? AND last_active_time <= ?";
+
     private static final String UPDATE_RELEASE = "UPDATE race_job SET state=? WHERE `instance` = ? AND `group` = ? AND `name` = ? AND state = ? AND next_time<?";
 
-    private static final String UPDATE_EXECUTING = "UPDATE race_job SET state=?,prev_time=start_time,next_time=?,start_time=?,end_time=0, last_active_time=? WHERE `instance` = ? AND `group` = ? AND `name` = ? AND enabled = true AND state = ? AND next_time<?";
+    private static final String UPDATE_EXECUTING = "UPDATE race_job SET state=?,prev_time=start_time,next_time=?,start_time=?,end_time=0, last_active_time=? WHERE `instance` = ? AND `group` = ? AND `name` = ? AND enabled = true AND state = ? AND next_time<? AND start_time<?";
 
-    private static final String UPDATE_EXECUTING_BY_START_TIME = "UPDATE race_job SET prev_time=start_time,start_time=?,end_time=0 WHERE `instance` = ? AND `group` = ? AND `name` = ? AND start_time < ?";
+    private static final String UPDATE_EXECUTING_BY_START_TIME = "UPDATE race_job SET state=?,prev_time=start_time,start_time=?,end_time=0,last_active_time=? WHERE `instance` = ? AND `group` = ? AND `name` = ? AND start_time < ?";
+
+    private static final String UPDATE_REQUESTED = UPDATE_EXECUTING_BY_START_TIME
+            + " AND (state = ? OR (state = ? AND last_active_time <= ?))";
 
     private static final String UPDATE_STATE = "UPDATE race_job SET state=?, end_time=? WHERE `instance` = ? AND `group` = ? AND `name` = ?";
+
+    private static final String UPDATE_OWNED_STATE = UPDATE_STATE + " AND state = ? AND start_time = ?";
 
     private static final String UPDATE_ENABLED = "UPDATE race_job SET enabled = ? WHERE `instance` = ? AND `group` = ? AND `name` = ?";
 
@@ -169,6 +176,12 @@ public class JdbcRaceJobStoreImpl implements RaceJobStore, InitializingBean {
         }
     }
 
+    @Override
+    public void updateActive(String instance, RaceJob job, long claimTime, long activeTime) {
+        executeUpdate(UPDATE_OWNED_ACTIVE, activeTime, instance, job.getGroup(), job.getName(),
+                RaceJobState.EXECUTING, claimTime, activeTime);
+    }
+
 
     @Override
     public void delete(String instance, RaceJobKey jobKey) {
@@ -194,13 +207,27 @@ public class JdbcRaceJobStoreImpl implements RaceJobStore, InitializingBean {
     @Override
     public int compete(String instance, RaceJobKey jobKey, long nextTime, long startTime) {
         return executeLockUpdate(UPDATE_EXECUTING, RaceJobState.EXECUTING, nextTime, startTime, startTime, instance,
-                jobKey.getGroup(), jobKey.getName(), RaceJobState.WAITING, nextTime);
+                jobKey.getGroup(), jobKey.getName(), RaceJobState.WAITING, nextTime, startTime);
+    }
+
+    @Override
+    public int reclaim(String instance, RaceJobKey jobKey, long nextTime, long startTime, long activeBefore) {
+        return executeLockUpdate(UPDATE_EXECUTING + " AND last_active_time <= ?", RaceJobState.EXECUTING, nextTime,
+                startTime, startTime, instance, jobKey.getGroup(), jobKey.getName(), RaceJobState.EXECUTING,
+                nextTime, startTime, activeBefore);
     }
 
     @Override
     public int compete(String instance, RaceJobKey jobKey, long startTime) {
-        return executeLockUpdate(UPDATE_EXECUTING_BY_START_TIME, startTime, instance, jobKey.getGroup(),
-                jobKey.getName(), startTime);
+        return executeLockUpdate(UPDATE_EXECUTING_BY_START_TIME + " AND state = ?", RaceJobState.EXECUTING,
+                startTime, startTime, instance, jobKey.getGroup(), jobKey.getName(), startTime, RaceJobState.WAITING);
+    }
+
+    @Override
+    public int competeRequested(String instance, RaceJobKey jobKey, long requestTime, long activeTime, long activeBefore) {
+        return executeLockUpdate(UPDATE_REQUESTED, RaceJobState.EXECUTING, requestTime, activeTime, instance,
+                jobKey.getGroup(), jobKey.getName(), requestTime, RaceJobState.WAITING, RaceJobState.EXECUTING,
+                activeBefore);
     }
 
     private int executeLockUpdate(String sql, Object... parameters) {
@@ -230,6 +257,12 @@ public class JdbcRaceJobStoreImpl implements RaceJobStore, InitializingBean {
         } finally {
             close(connection);
         }
+    }
+
+    @Override
+    public int finish(String instance, RaceJobKey jobKey, long claimTime, long endTime) {
+        return executeUpdate(UPDATE_OWNED_STATE, RaceJobState.WAITING, endTime, instance, jobKey.getGroup(),
+                jobKey.getName(), RaceJobState.EXECUTING, claimTime);
     }
 
     public RaceJobStatus getStatus(String instance, RaceJobKey jobKey) {

@@ -20,37 +20,24 @@ If you implement `RaceJobEventBus`, the system automatically synchronizes job ch
 
 ## 📘 Architecture Overview
 
+### Scheduled execution
+
+The scheduler periodically loads job definitions from the shared database. Each execution node registers its handlers by job `key`. When a Cron trigger fires, eligible nodes compete for that scheduled run.
+
 ```mermaid
 flowchart TD
+    Trigger("Cron trigger fires") --> Claim{"Did this node claim the run<br/>with the database optimistic lock?"}
+    Claim -->|Yes| Run["Run the handler"] --> Finish["Record end time and reset job state"]
+    Claim -->|No| Skip["Skip this run on this node"]
 
-%% === Job Manage Service ===
-    subgraph JMS[Job Manage Service]
-        JMS_Op[Create / Update / Delete Job]
-    end
-
-%% === Database ===
-    DB[(Job Table)]
-
-%% === Job Handle Service ===
-subgraph JHS[Job Handle Service]
-JHS_Register[Register Handlers by group and name]
-JHS_Reload[Periodically reload jobs from DB]
-JHS_Compete[Compete for job execution using optimistic lock]
-JHS_Execute[Execute handler]
-end
-
-%% === Flows ===
-JMS_Op -->|Write / Update / Delete| DB
-
-JHS_Register --> JHS_Reload
-JHS_Reload -->|Load jobs| DB
-
-JHS_Reload --> JHS_Compete
-JHS_Compete -->|Lock acquired| JHS_Execute
-JHS_Compete -->|Lock failed| JHS_Reload
-
-JHS_Execute -->|Update next_run_time / status| DB
-
+    classDef trigger fill:#dbeafe,stroke:#2563eb,color:#172554
+    classDef decision fill:#fef3c7,stroke:#b45309,color:#451a03
+    classDef action fill:#dcfce7,stroke:#15803d,color:#052e16
+    classDef skip fill:#f1f5f9,stroke:#64748b,color:#0f172a
+    class Trigger trigger
+    class Claim decision
+    class Run,Finish action
+    class Skip skip
 ```
 
 ## 🧩 Requirements
@@ -178,19 +165,21 @@ public class RaceJobConfig {
 
 Implementing `RaceJobEventBus` allows job changes to be broadcast across all nodes, enabling full distributed synchronization.
 
-### Event Type
+### How each node handles events
 
-* CHANGE 
+```mermaid
+flowchart LR
+    Change("CHANGE") --> Reload["Reload the changed job"]
+    Execute("EXECUTE") --> Manual["Try to claim the manually requested run"]
+    Complete("COMPLETE") --> Dependents["Find and try to claim dependent jobs"]
 
-    When a job is updated, notify other nodes to reload immediately
+    classDef event fill:#dbeafe,stroke:#2563eb,color:#172554
+    classDef action fill:#dcfce7,stroke:#15803d,color:#052e16
+    class Change,Execute,Complete event
+    class Reload,Manual,Dependents action
+```
 
-* COMPLETE
-
-    When a job completes, notify other nodes to execute dependent jobs
-
-* EXECUTE
-
-    When manually executing a job, notify other nodes to execute the job
+A successful handler triggers `COMPLETE` when an event bus is configured. Manual and dependent runs use the same database claim mechanism as scheduled runs.
 
 Example Implementation
 
@@ -218,52 +207,6 @@ public class RaceJobEventBusImpl implements RaceJobEventBus {
         listeners.add(listener);
     }
 }
-```
-
-```mermaid
-flowchart TD
-
-%% === Job Event Service ===
-    subgraph EventService[RaceJobEventBus]
-        ChangeEvent[CHANGE Event]
-        ExecuteEvent[EXECUTE Event]
-        CompleteEvent[COMPLETE Event]
-    end
-
-%% === Nodes ===
-    subgraph Node1[Node 1]
-        N1_Reload[Reload Job from DB]
-        N1_Compete[Try RDB Optimistic Lock]
-        N1_Execute[Execute Job if Lock Acquired]
-    end
-
-    subgraph Node2[Node 2]
-        N2_Reload[Reload Job from DB]
-        N2_Compete[Try RDB Optimistic Lock]
-        N2_Execute[Execute Job if Lock Acquired]
-    end
-
-%% === Flows ===
-ChangeEvent -->|Job Updated| N1_Reload
-ChangeEvent -->|Job Updated| N2_Reload
-
-ExecuteEvent -->|Manual Trigger| N1_Compete
-ExecuteEvent -->|Manual Trigger| N2_Compete
-
-CompleteEvent -->|Dependent Jobs| N1_Compete
-CompleteEvent -->|Dependent Jobs| N2_Compete
-
-N1_Reload --> N1_Compete
-N2_Reload --> N2_Compete
-
-N1_Compete -->|Lock acquired| N1_Execute
-N1_Compete -->|Lock failed| N1_Reload
-
-N2_Compete -->|Lock acquired| N2_Execute
-N2_Compete -->|Lock failed| N2_Reload
-
-N1_Execute --> CompleteEvent
-N2_Execute --> CompleteEvent
 ```
 
 ## 💾 Database Schema

@@ -20,6 +20,11 @@ public interface RaceJobStore {
 
     void updateActive(String instance, RaceJob job, long activeTime);
 
+    /** Updates the heartbeat for the execution identified by its claim time. */
+    default void updateActive(String instance, RaceJob job, long claimTime, long activeTime) {
+        updateActive(instance, job, activeTime);
+    }
+
     void delete(String instance, RaceJobKey jobKey);
 
     void enable(String instance, RaceJobKey jobKey);
@@ -33,6 +38,12 @@ public interface RaceJobStore {
     int compete(String instance, RaceJobKey jobKey
             , long nextTime, long startTime);
 
+    /** Claims an expired scheduled execution. Stores should check expiration in the same write. */
+    default int reclaim(String instance, RaceJobKey jobKey, long nextTime, long startTime, long activeBefore) {
+        if (release(instance, jobKey, nextTime) == 0) return 0;
+        return compete(instance, jobKey, nextTime, startTime);
+    }
+
     /**
      * Used to execute instructions.
      */
@@ -41,6 +52,15 @@ public interface RaceJobStore {
             , long startTime
     );
 
+    /** Claims a manual or dependent execution using the request time for deduplication. */
+    default int competeRequested(String instance, RaceJobKey jobKey, long requestTime, long activeTime, long activeBefore) {
+        return compete(instance, jobKey, requestTime);
+    }
+
     int finish(String instance, RaceJobKey jobKey, long endTime);
 
+    /** Completes the execution identified by its claim time. */
+    default int finish(String instance, RaceJobKey jobKey, long claimTime, long endTime) {
+        return finish(instance, jobKey, endTime);
+    }
 }

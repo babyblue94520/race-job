@@ -29,7 +29,8 @@ class RaceJobMetricsTest {
         String instance = properties.getInstance();
         when(store.find(instance, job.toKey())).thenReturn(null, job);
         when(store.getStatus(instance, job.toKey())).thenReturn(new RaceJobStatus(0, 0L, 0L, true));
-        when(store.compete(eq(instance), eq(job.toKey()), anyLong())).thenReturn(0, 1, 1);
+        when(store.competeRequested(eq(instance), eq(job.toKey()), anyLong(), anyLong(), anyLong())).thenReturn(0, 1, 1);
+        when(store.finish(eq(instance), eq(job.toKey()), anyLong(), anyLong())).thenReturn(1);
 
         new ApplicationContextRunner()
                 .withConfiguration(AutoConfigurations.of(RaceJobAutoConfiguration.class))

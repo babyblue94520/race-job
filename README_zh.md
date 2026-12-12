@@ -19,36 +19,24 @@ Race Job 是一個專為分散式環境設計的輕量級且可擴展的 Java �
 
 ## 📘 架構概覽
 
+### 排程觸發後如何執行
+
+排程器會定期從共用資料庫載入任務設定。各執行節點依任務的 `key` 註冊 handler。到了 Cron 排程時間，符合執行條件的節點會競爭這一輪的執行權。
+
 ```mermaid
 flowchart TD
+    Trigger("到達 Cron 排程時間") --> Claim{"本節點是否透過資料庫<br/>樂觀鎖取得執行權？"}
+    Claim -->|是| Run["執行 handler"] --> Finish["記錄結束時間並重設任務狀態"]
+    Claim -->|否| Skip["本節點略過這一輪"]
 
-%% === Job Manage Service ===
-    subgraph JMS[任務管理服務]
-        JMS_Op[建立 / 更新 / 刪除 任務]
-    end
-
-%% === Database ===
-    DB[(任務資料表)]
-
-%% === Job Handle Service ===
-subgraph JHS[任務處理服務]
-JHS_Register[註冊處理器 Handlers]
-JHS_Reload[定期從資料庫重新載入任務]
-JHS_Compete[使用樂觀鎖競爭執行權]
-JHS_Execute[執行任務邏輯]
-end
-
-%% === Flows ===
-JMS_Op -->|寫入 / 更新 / 刪除| DB
-
-JHS_Register --> JHS_Reload
-JHS_Reload -->|讀取任務| DB
-
-JHS_Reload --> JHS_Compete
-JHS_Compete -->|取得鎖定| JHS_Execute
-JHS_Compete -->|競爭失敗| JHS_Reload
-
-JHS_Execute -->|更新下次執行時間 / 狀態| DB
+    classDef trigger fill:#dbeafe,stroke:#2563eb,color:#172554
+    classDef decision fill:#fef3c7,stroke:#b45309,color:#451a03
+    classDef action fill:#dcfce7,stroke:#15803d,color:#052e16
+    classDef skip fill:#f1f5f9,stroke:#64748b,color:#0f172a
+    class Trigger trigger
+    class Claim decision
+    class Run,Finish action
+    class Skip skip
 ```
 
 ---
@@ -154,10 +142,21 @@ scheduler.add(RaceJob.builder()
 
 實作 `RaceJobEventBus` 可以讓任務變更即時廣播到所有節點。
 
-### 事件類型：
-*   **CHANGE**：任務更新時，通知其他節點立即 reload。
-*   **COMPLETE**：任務完成時，通知其他節點觸發依賴任務。
-*   **EXECUTE**：手動執行任務時，通知集群進行競爭執行。
+### 各節點收到事件後的動作
+
+```mermaid
+flowchart LR
+    Change("CHANGE") --> Reload["重新載入異動的任務"]
+    Execute("EXECUTE") --> Manual["競爭手動指定任務的執行權"]
+    Complete("COMPLETE") --> Dependents["找出依賴任務並競爭執行權"]
+
+    classDef event fill:#dbeafe,stroke:#2563eb,color:#172554
+    classDef action fill:#dcfce7,stroke:#15803d,color:#052e16
+    class Change,Execute,Complete event
+    class Reload,Manual,Dependents action
+```
+
+有設定事件匯流排時，handler 成功執行後會發送 `COMPLETE`。手動觸發與依賴任務都沿用相同的資料庫執行權競爭機制。
 
 ---
 
