@@ -22,7 +22,6 @@ import static org.junit.jupiter.api.TestInstance.Lifecycle.PER_CLASS;
 @DisplayName("Scheduler Cluster")
 @ActiveProfiles("cluster")
 @SpringBootTest(classes = ApplicationTest2.class)
-@Nested
 @TestInstance(PER_CLASS)
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 @Import(JobEventBusImpl.class)

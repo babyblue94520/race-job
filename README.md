@@ -42,20 +42,25 @@ flowchart TD
 
 ## 🧩 Requirements
 
-* Spring Boot 3.5.x
-* Java 17+
+Choose the Race Job version that matches your application's Spring Boot version.
+
+| Spring Boot | Minimum Java version for Race Job | Race Job version |
+| --- | --- | --- |
+| 2.7.x | 11 | `2.0.2-RELEASE` on Maven Central |
+| 3.5.x | 17 | `3.0.0-RELEASE` on Maven Central |
+| 4.2.x | 17 | `4.0.0-SNAPSHOT` from this repository |
 
 ## 🚀 Quick Start
 1. Add Dependency
 
-    Run `mvn install` in this repository to make the development snapshot available locally.
+    The example uses the Race Job development build for Spring Boot 4.2. Run `mvn install` in this repository to install it locally. For Spring Boot 2.7 or 3.5, use the version from the table above.
 
     ```xml
     
     <dependency>
         <groupId>io.github.babyblue94520</groupId>
         <artifactId>race-job</artifactId>
-        <version>3.0.0-SNAPSHOT</version>
+        <version>4.0.0-SNAPSHOT</version>
     </dependency>
     ```
 
@@ -210,6 +215,50 @@ public class RaceJobEventBusImpl implements RaceJobEventBus {
     }
 }
 ```
+
+## Monitoring job execution
+
+Inject `RaceJobScheduler` into your application and call `getMetricsProvider().getStats()` to read a snapshot of the local node. For example, call `report(scheduler)` from a periodic monitoring task. Replace `billing` and `settlement` with your job's group and name. Custom schedulers can override `getMetricsProvider()`, which returns `null` by default.
+
+```java
+import pers.clare.racejob.RaceJobScheduler;
+import pers.clare.racejob.metrics.JobExecutionStats;
+import pers.clare.racejob.metrics.RaceJobMetricsProvider;
+import pers.clare.racejob.metrics.RaceJobStats;
+import pers.clare.racejob.vo.RaceJobKey;
+
+public class RaceJobMonitor {
+    public void report(RaceJobScheduler scheduler) {
+        RaceJobMetricsProvider provider = scheduler.getMetricsProvider();
+        if (provider == null) {
+            return;
+        }
+
+        RaceJobStats stats = provider.getStats();
+        System.out.printf("scheduler running=%b, execution errors=%d%n",
+                stats.isSchedulerRunning(), stats.getExecutionErrorCount());
+
+        JobExecutionStats job = stats.getJobs().get(new RaceJobKey("billing", "settlement"));
+        if (job != null) {
+            System.out.printf("running=%d, succeeded=%d, failed=%d%n",
+                    job.getRunningCount(), job.getSuccessCount(), job.getFailureCount());
+        }
+    }
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `schedulerRunning` | Whether the local scheduler executor is running |
+| `reloadErrorCount`, `heartbeatErrorCount`, `executionErrorCount` | Cumulative local errors while reloading jobs, updating heartbeats, and processing executions |
+| `jobs` | Statistics for locally tracked jobs, keyed by group and name |
+| `runningCount`, `successCount`, `failureCount` | Active handlers and cumulative successful and failed handler calls for a job |
+| `totalDurationNanos`, `lastCompletedTime`, `lastSuccessTime` | Cumulative handler time in nanoseconds and the latest completion and success timestamps in Unix epoch milliseconds. A timestamp is zero until the corresponding event occurs. |
+
+Only the node that acquires the job and invokes its handler updates the handler statistics. A successful handler followed by a failed database write increments both the handler success count and the scheduler's execution error count. Scheduler counters reset on restart. A job's counters reset when the job is removed from the local scheduler.
+
+To export with Micrometer or Prometheus, collect a fresh snapshot from each node. Publish `runningCount` as a gauge, and treat the success and failure counts as cumulative values that can reset. For intervals with completed executions and no counter reset, divide the increase in `totalDurationNanos` by the combined increase in `successCount` and `failureCount` to get the average handler duration in nanoseconds.
+
 
 ## 💾 Database Schema
 

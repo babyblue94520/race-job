@@ -43,20 +43,25 @@ flowchart TD
 
 ## 🧩 系統需求
 
--   Spring Boot 3.5.x
--   Java 17+
+請依應用程式的 Spring Boot 版本選擇 Race Job。
+
+| Spring Boot | Race Job 所需的最低 Java 版本 | Race Job 版本 |
+| --- | --- | --- |
+| 2.7.x | 11 | Maven Central 的 `2.0.2-RELEASE` |
+| 3.5.x | 17 | Maven Central 的 `3.0.0-RELEASE` |
+| 4.2.x | 17 | 此儲存庫的 `4.0.0-SNAPSHOT` |
 
 ## 🚀 快速上手
 
 ### 1. 添加依賴
 
-先在此專案執行 `mvn install`，即可在本機使用開發中的 SNAPSHOT。
+下方範例使用支援 Spring Boot 4.2 的 Race Job 開發版。先在此專案執行 `mvn install`，即可在本機使用。Spring Boot 2.7 或 3.5 請使用上表對應的版本。
 
 ```xml
 <dependency>
     <groupId>io.github.babyblue94520</groupId>
     <artifactId>race-job</artifactId>
-    <version>3.0.0-SNAPSHOT</version>
+    <version>4.0.0-SNAPSHOT</version>
 </dependency>
 ```
 
@@ -164,7 +169,34 @@ flowchart LR
 
 ## 取得任務運作統計
 
-注入 `RaceJobScheduler` 後，透過 `getMetricsProvider().getStats()` 讀取本節點的唯讀統計快照。應用程式可定期讀取快照，並自行轉成 Micrometer、Prometheus 或其他監控系統的指標。自訂 scheduler 可透過覆寫 `getMetricsProvider()` 提供統計，預設回傳 `null`。
+注入 `RaceJobScheduler` 後，透過 `getMetricsProvider().getStats()` 讀取本節點的統計快照。例如，可從定期監控任務呼叫 `report(scheduler)`，並將 `billing` 和 `settlement` 換成實際的任務群組與名稱。自訂 scheduler 可覆寫 `getMetricsProvider()` 提供統計，預設回傳 `null`。
+
+```java
+import pers.clare.racejob.RaceJobScheduler;
+import pers.clare.racejob.metrics.JobExecutionStats;
+import pers.clare.racejob.metrics.RaceJobMetricsProvider;
+import pers.clare.racejob.metrics.RaceJobStats;
+import pers.clare.racejob.vo.RaceJobKey;
+
+public class RaceJobMonitor {
+    public void report(RaceJobScheduler scheduler) {
+        RaceJobMetricsProvider provider = scheduler.getMetricsProvider();
+        if (provider == null) {
+            return;
+        }
+
+        RaceJobStats stats = provider.getStats();
+        System.out.printf("scheduler running=%b, execution errors=%d%n",
+                stats.isSchedulerRunning(), stats.getExecutionErrorCount());
+
+        JobExecutionStats job = stats.getJobs().get(new RaceJobKey("billing", "settlement"));
+        if (job != null) {
+            System.out.printf("running=%d, succeeded=%d, failed=%d%n",
+                    job.getRunningCount(), job.getSuccessCount(), job.getFailureCount());
+        }
+    }
+}
+```
 
 | 資料 | 說明 |
 | --- | --- |
@@ -175,6 +207,8 @@ flowchart LR
 | 每個任務的 `totalDurationNanos`、`lastCompletedTime`、`lastSuccessTime` | handler 的累計耗時（奈秒）、最近完成及最近成功時間（Unix epoch 毫秒，尚未發生時為 0） |
 
 只有取得執行權並實際呼叫 handler 的節點會累計該次執行。若 handler 成功但資料庫寫回失敗，handler 成功次數和執行流程錯誤次數都會增加。任務從本機排程器移除後，其統計也會移除。統計保存在記憶體中，重啟後重新累計。
+
+匯出到 Micrometer 或 Prometheus 時，請從每個節點定期讀取最新快照。`runningCount` 可當作即時值（gauge），成功與失敗次數則是可能歸零的累計值。若取樣期間有任務完成且計數器未歸零，可用 `totalDurationNanos` 的增量除以 `successCount` 和 `failureCount` 的增量總和，得到以奈秒計的平均 handler 耗時。
 
 ---
 

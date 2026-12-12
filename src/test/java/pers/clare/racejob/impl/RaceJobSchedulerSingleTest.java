@@ -27,7 +27,6 @@ import static org.junit.jupiter.api.TestInstance.Lifecycle.PER_CLASS;
 @DisplayName("SchedulerSingleTest")
 @ActiveProfiles("single")
 @SpringBootTest(classes = ApplicationTest2.class)
-@Nested
 @TestInstance(PER_CLASS)
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 class RaceJobSchedulerSingleTest {
