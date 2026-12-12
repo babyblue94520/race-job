@@ -283,29 +283,29 @@ public class RaceJobSchedulerImpl implements RaceJobScheduler, InitializingBean,
      * add job to schedule
      */
     private void addSchedule(RaceJobContext jobContext) {
-        if (isScheduleUnavailable()) return;
-        if (!jobContext.needSchedule()) return;
-        long version = jobContext.getScheduleVersion();
-        long delay = JobUtil.getNextDelay(jobContext.getCron(), jobContext.getTimezone());
-        var future = executor.schedule(() -> {
-            try {
-                if (discontinue(jobContext, version)) return;
-                boolean next = doExecute(jobContext);
-                if (!next) return;
-                if (discontinue(jobContext, version)) return;
-            } finally {
-                jobContext.setFuture(null);
-            }
-            addSchedule(jobContext);
-        }, delay, TimeUnit.MILLISECONDS);
-        jobContext.setFuture(future);
+        synchronized (jobContext) {
+            if (!jobContext.needSchedule()) return;
+            long version = jobContext.getScheduleVersion();
+            if (discontinue(jobContext, version)) return;
+            long delay = JobUtil.getNextDelay(jobContext.getCron(), jobContext.getTimezone());
+            var future = executor.schedule(() -> {
+                try {
+                    if (discontinue(jobContext, version)) return;
+                    if (!doExecute(jobContext)) return;
+                    if (discontinue(jobContext, version)) return;
+                } finally {
+                    jobContext.clearFuture(version);
+                }
+                addSchedule(jobContext);
+            }, delay, TimeUnit.MILLISECONDS);
+            jobContext.setFuture(future);
+        }
     }
 
     private boolean discontinue(RaceJobContext jobContext, long version) {
         if (isScheduleUnavailable()) return true;
         RaceJobContext currentContext = jobContextMap.get(jobContext.getJob().toKey());
-        if (currentContext == null) return true;
-        if (!Objects.equals(currentContext.getScheduleVersion(), version)) {
+        if (currentContext != jobContext || jobContext.getScheduleVersion() != version) {
             log.debug("Skip task execution.");
             return true;
         }

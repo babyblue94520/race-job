@@ -21,7 +21,7 @@ class RaceJobContext {
 
     private final RaceJobMetricsCollector.JobMetrics metrics = new RaceJobMetricsCollector.JobMetrics();
 
-    void updateJob(RaceJob job) {
+    synchronized void updateJob(RaceJob job) {
         this.job = job;
         if (Objects.equals(this.cron, this.job.getCron())
             && Objects.equals(this.timezone, this.job.getTimezone())
@@ -32,7 +32,6 @@ class RaceJobContext {
         this.stop();
         this.cron = this.job.getCron();
         this.timezone = this.job.getTimezone();
-        this.scheduleVersion = System.currentTimeMillis();
     }
 
     boolean needSchedule() {
@@ -47,6 +46,7 @@ class RaceJobContext {
             this.future = null;
             this.cron = null;
             this.timezone = null;
+            this.scheduleVersion++;
         }
         if (temp == null) return;
 
@@ -61,6 +61,12 @@ class RaceJobContext {
 
     void setFuture(ScheduledFuture<?> future) {
         this.future = future;
+    }
+
+    synchronized void clearFuture(long version) {
+        if (scheduleVersion == version) {
+            future = null;
+        }
     }
 
     boolean tryExecute() {
