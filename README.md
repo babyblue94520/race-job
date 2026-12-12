@@ -42,18 +42,20 @@ flowchart TD
 
 ## 🧩 Requirements
 
-* Spring Boot 2+
-* Java 11+
+* Spring Boot 3.5.x
+* Java 17+
 
 ## 🚀 Quick Start
 1. Add Dependency
+
+    Run `mvn install` in this repository to make the development snapshot available locally.
 
     ```xml
     
     <dependency>
         <groupId>io.github.babyblue94520</groupId>
         <artifactId>race-job</artifactId>
-        <version>1.0.0-RELEASE</version>
+        <version>3.0.0-SNAPSHOT</version>
     </dependency>
     ```
 

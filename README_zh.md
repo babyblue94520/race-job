@@ -43,18 +43,20 @@ flowchart TD
 
 ## 🧩 系統需求
 
--   Spring Boot 2+
--   Java 11+
+-   Spring Boot 3.5.x
+-   Java 17+
 
 ## 🚀 快速上手
 
 ### 1. 添加依賴
 
+先在此專案執行 `mvn install`，即可在本機使用開發中的 SNAPSHOT。
+
 ```xml
 <dependency>
     <groupId>io.github.babyblue94520</groupId>
     <artifactId>race-job</artifactId>
-    <version>1.0.0-RELEASE</version>
+    <version>3.0.0-SNAPSHOT</version>
 </dependency>
 ```
 

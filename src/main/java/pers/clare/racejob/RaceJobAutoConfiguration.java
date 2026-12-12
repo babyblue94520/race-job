@@ -1,16 +1,16 @@
 package pers.clare.racejob;
 
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Configuration;
 import pers.clare.racejob.impl.JdbcRaceJobStoreImpl;
 import pers.clare.racejob.impl.RaceJobSchedulerImpl;
 
 import javax.sql.DataSource;
 
-@Configuration
+@AutoConfiguration
 @ConditionalOnBean(RaceJobProperties.class)
 public class RaceJobAutoConfiguration {
 
