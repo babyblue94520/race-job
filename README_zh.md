@@ -1,19 +1,20 @@
 # Race Job (輕量級分散式任務調度框架)
 
-Race Job 是一個專為分散式環境設計的輕量級且可擴展的 Java 任務調度庫。  
-透過將 **任務定義 (Job Definition)**、**任務管理 (Job Management)** 與 **任務執行 (Job Execution)** 分離，*race-job* 利用 **關聯式資料庫 (RDB) 的樂觀鎖 (Optimistic Locking)** 確保在多實例集群環境中，**每個任務只會被執行一次**。
-
-如果您實作了 `RaceJobEventBus`，系統會自動在節點間同步任務變更，實現完整的 **全分散式調度器**。
+Race Job 是為多實例 Spring Boot 服務設計的 Java 排程函式庫。任務定義和執行狀態儲存在共用資料庫。各節點註冊自己能執行的 handler，並透過帶條件的資料庫更新取得執行權。
 
 ---
 
 ## 📌 核心功能
 
--   **集群安全執行**：利用 RDB 樂觀鎖機制，確保每項任務在集群中僅由一個實例執行。
--   **管理與執行分離**：清晰的職責劃分，易於維護與擴展。
--   **可擴展的時間軸服務**：支援分散式訊息同步 (Event Bus)。
--   **功能豐富**：支援 Cron 表達式、任務依賴鏈 (DependsKey)、動態任務更新。
--   **無須 Quartz**：比 Quartz 更輕量、更安全、更易於維護。
+- **執行期間可更新任務定義。** 多個任務可以共用同一個 handler，各自設定 cron、時區和參數。更新時會檢查版本，避免舊設定覆蓋新版。
+- **透過資料庫取得與回收執行權。** 預設 JDBC 實作將單一任務的排程、執行狀態和心跳存於同一列。執行權過期後，下一個符合條件的請求可接手，原節點的狀態回寫則會被拒絕。
+- **在任務定義中設定依賴。** 透過 `dependsKey` 指定上游任務。上游 handler 成功且完成狀態寫回後，才觸發下游任務。
+- **管理與執行節點分開部署。** 啟動管理節點時可設定 `race-job.execution-enabled: false`，由執行節點負責跑任務。也可接上 `RaceJobEventBus`，跨節點廣播任務變更、手動執行請求和完成事件。
+- **內建執行統計。** 可查詢各任務的 handler 次數和耗時，以及排程流程錯誤。handler 成功但完成狀態寫回失敗時，兩種結果都會反映在統計中。[取得任務運作統計](#取得任務運作統計)
+
+### Race Job 與 Quartz
+
+兩者都能在叢集部署中透過共用資料庫協調排程。Race Job 將 cron 和依賴設定放在任務定義中。Quartz 將任務與觸發器分開，適合同一任務需要多個觸發器、依行事曆排除特定日期，或自訂錯過排程後的處理方式。[Quartz 叢集](https://www.quartz-scheduler.org/documentation/quartz-2.4.x/configuration/ConfigJDBCJobStoreClustering.html) · [Quartz 觸發器與行事曆](https://www.quartz-scheduler.org/documentation/quartz-2.3.0/tutorials/tutorial-lesson-04.html) · [Quartz 錯過觸發時的處理策略](https://www.quartz-scheduler.org/documentation/quartz-2.3.0/tutorials/tutorial-lesson-06.html)
 
 ---
 
@@ -39,6 +40,8 @@ flowchart TD
     class Skip skip
 ```
 
+資料庫的執行權保護的是排程器狀態。若故障後可能再次嘗試執行，且 handler 的業務操作只能發生一次，請使用冪等鍵。
+
 ---
 
 ## 🧩 系統需求
@@ -49,19 +52,19 @@ flowchart TD
 | --- | --- | --- |
 | 2.7.x | 11 | Maven Central 的 `2.0.2-RELEASE` |
 | 3.5.x | 17 | Maven Central 的 `3.0.0-RELEASE` |
-| 4.2.x | 17 | 此儲存庫的 `4.0.0-SNAPSHOT` |
+| 4.2.x | 17 | Maven Central 的 `4.0.0-RELEASE` |
 
 ## 🚀 快速上手
 
 ### 1. 添加依賴
 
-下方範例使用支援 Spring Boot 4.2 的 Race Job 開發版。先在此專案執行 `mvn install`，即可在本機使用。Spring Boot 2.7 或 3.5 請使用上表對應的版本。
+下方範例使用支援 Spring Boot 4.2 的發行版。Spring Boot 2.7 或 3.5 請使用上表對應的版本。
 
 ```xml
 <dependency>
     <groupId>io.github.babyblue94520</groupId>
     <artifactId>race-job</artifactId>
-    <version>4.0.0-SNAPSHOT</version>
+    <version>4.0.0-RELEASE</version>
 </dependency>
 ```
 
@@ -75,7 +78,7 @@ race-job:
   lock-query-timeout-seconds: 3   # 搶鎖及回收逾期鎖的 JDBC SQL 逾時，0 表示停用
   check-wait-time: 1000          # 任務搶佔後的等待確認時間
   update-active-interval: 60000  # 執行中任務的活性檢索頻率
-  execution-enabled: true        # 是否開啟任務執行引擎 (全域開關)
+  execution-enabled: true        # 僅管理任務的節點設為 false
   abort-on-error: true           # 發生異常時是否自動移除 Handler
 ```
 
@@ -133,13 +136,18 @@ scheduler.registerHandler("job-key-1", (job) -> {
 
 ### 任務依賴 (Workflow)
 
-任務可以在另一個任務完成後被觸發：
+將 `dependsKey` 設為上游任務的 handler key。此例中的 `job-key-1` 是上一段範例註冊的 handler，`report` 則用於下游任務。
 
 ```java
+scheduler.registerHandler("report", job -> {
+    // 產生報表。
+});
+
 scheduler.add(RaceJob.builder()
-        .group("group1")
-        .name("dependent-job")
-        .dependsKey("job-key-1") // 當 job-key-1 完成後觸發
+        .group("billing")
+        .name("daily-report")
+        .key("report")
+        .dependsKey("job-key-1")
         .build());
 ```
 
@@ -147,7 +155,7 @@ scheduler.add(RaceJob.builder()
 
 ## 🌐 分散式模式 (Event Service)
 
-實作 `RaceJobEventBus` 可以讓任務變更即時廣播到所有節點。
+執行節點透過共用資料庫協調排程，並定期重新載入任務定義。需要跨節點廣播任務變更、手動執行請求和完成事件時，可用應用程式的訊息系統實作 `RaceJobEventBus`。
 
 ### 各節點收到事件後的動作
 
@@ -163,7 +171,7 @@ flowchart LR
     class Reload,Manual,Dependents action
 ```
 
-有設定事件匯流排時，handler 成功執行後會發送 `COMPLETE`。手動觸發與依賴任務都沿用相同的資料庫執行權競爭機制。
+有設定事件匯流排時，handler 成功且排程器完成狀態寫回後，才會發送 `COMPLETE`。手動觸發與依賴任務也透過資料庫取得執行權。
 
 ---
 

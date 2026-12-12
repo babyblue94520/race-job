@@ -1,20 +1,20 @@
 # Race Job
 
-A lightweight and extensible Java scheduling library designed for distributed environments.  
-By separating **job definition**, **job management**, and **job execution**, *race-job* ensures that in a multi-instance cluster **each job runs exactly once** using **RDB optimistic locking**.
-
-If you implement `RaceJobEventBus`, the system automatically synchronizes job changes across nodes, enabling a fully **distributed scheduler**.
+A Java scheduling library for Spring Boot services that run on multiple instances. Race Job stores job definitions and execution state in a shared database. Each node registers the handlers it can run and uses a conditional database update to claim an execution.
 
 ---
 
 ## 📌 Features
 
-- **Cluster-safe job execution** — only one instance runs each job using RDB optimistic locking.
-- **Clear separation of job management and execution**.
-- **Extendable Event Service** for distributed message sync.
-- **Cron scheduling, dependent jobs, dynamic job updates**.
-- **Global Kill Switch** (`execution-enabled`) to pause execution engine on specific nodes.
-- **No Quartz required** — simpler, safer, and easier to maintain.
+- **Job definitions you can update at runtime.** Multiple jobs can share a handler while keeping their own cron, time zone, and parameters. Updates use a version check to protect newer definitions from stale writes.
+- **Database-backed execution claims.** The default JDBC store keeps each job's schedule, current claim, and heartbeat in one row. A later eligible attempt can take over an expired claim, and the previous owner can no longer update that run's state.
+- **Job dependencies in the definition.** Set `dependsKey` to start a follow-up job after the upstream handler succeeds and its completion is saved.
+- **Separate management and execution nodes.** Start management nodes with `race-job.execution-enabled: false` to let them manage jobs while worker nodes run them. An optional `RaceJobEventBus` broadcasts definition changes, manual requests, and completion events.
+- **Built-in execution metrics.** Read per-job handler counters and durations alongside scheduler errors. A successful handler followed by a failed completion write is visible in both sets of counters. [Monitoring job execution](#monitoring-job-execution)
+
+### Race Job and Quartz
+
+Both coordinate scheduled executions through a shared database in clustered deployments. Race Job puts cron and dependency settings on the job definition. Quartz separates jobs from triggers, so it fits applications that need multiple triggers per job, calendar exclusions, or configurable policies for missed firings. [Quartz clustering](https://www.quartz-scheduler.org/documentation/quartz-2.4.x/configuration/ConfigJDBCJobStoreClustering.html) · [Quartz triggers and calendars](https://www.quartz-scheduler.org/documentation/quartz-2.3.0/tutorials/tutorial-lesson-04.html) · [Quartz misfire policies](https://www.quartz-scheduler.org/documentation/quartz-2.3.0/tutorials/tutorial-lesson-06.html)
 
 ---
 
@@ -40,6 +40,8 @@ flowchart TD
     class Skip skip
 ```
 
+The database claim protects scheduler state. Use an idempotency key for handler side effects that must happen only once if execution is attempted again after a failure.
+
 ## 🧩 Requirements
 
 Choose the Race Job version that matches your application's Spring Boot version.
@@ -48,19 +50,19 @@ Choose the Race Job version that matches your application's Spring Boot version.
 | --- | --- | --- |
 | 2.7.x | 11 | `2.0.2-RELEASE` on Maven Central |
 | 3.5.x | 17 | `3.0.0-RELEASE` on Maven Central |
-| 4.2.x | 17 | `4.0.0-SNAPSHOT` from this repository |
+| 4.2.x | 17 | `4.0.0-RELEASE` on Maven Central |
 
 ## 🚀 Quick Start
 1. Add Dependency
 
-    The example uses the Race Job development build for Spring Boot 4.2. Run `mvn install` in this repository to install it locally. For Spring Boot 2.7 or 3.5, use the version from the table above.
+    This example uses the release for Spring Boot 4.2. For Spring Boot 2.7 or 3.5, use the version from the table above.
 
     ```xml
     
     <dependency>
         <groupId>io.github.babyblue94520</groupId>
         <artifactId>race-job</artifactId>
-        <version>4.0.0-SNAPSHOT</version>
+        <version>4.0.0-RELEASE</version>
     </dependency>
     ```
 
@@ -74,7 +76,7 @@ Choose the Race Job version that matches your application's Spring Boot version.
       lock-query-timeout-seconds: 3 # JDBC timeout for acquiring or reclaiming a lock (0 disables it)
       check-wait-time: 1000 # Wait time to check if a job is being processed
       update-active-interval: 60000 # The running job periodically updates its last active timestamp
-      execution-enabled: true # If false, the scheduler engine will NOT start
+      execution-enabled: true # Set to false on management-only nodes
       abort-on-error: true # If true, aborts the task on exception
     ```
 
@@ -148,29 +150,24 @@ public class RaceJobHandlerRegister implements InitializingBean {
 ```
 ### 🔗 Creating Dependent Jobs
 
-Jobs can be triggered after another job finishes.
+Set `dependsKey` to the upstream job's handler key. Here `key` refers to the handler from the previous example, and `report` is the handler for the dependent job.
 
 ```java
-@EnableRaceJob
-public class RaceJobConfig {
+scheduler.registerHandler("report", job -> {
+    // Generate the report.
+});
 
-    @Autowired
-    private RaceJobScheduler scheduler;
-
-    @Override
-    public void afterPropertiesSet() throws Exception {
-        scheduler.add(RaceJob.builder()
-                .group("after-group")
-                .name("after-name")
-                .dependsKey("key")
-                .build());
-    }
-}
+scheduler.add(RaceJob.builder()
+        .group("billing")
+        .name("daily-report")
+        .key("report")
+        .dependsKey("key")
+        .build());
 ```
 
 ### 🌐 Enable Distributed Mode with Event Service
 
-Implementing `RaceJobEventBus` allows job changes to be broadcast across all nodes, enabling full distributed synchronization.
+With a shared database, worker nodes coordinate scheduled runs and periodically reload job definitions. Add a `RaceJobEventBus` backed by your messaging system to broadcast job changes, manual execution requests, and completion events across nodes.
 
 ### How each node handles events
 
@@ -186,11 +183,9 @@ flowchart LR
     class Reload,Manual,Dependents action
 ```
 
-A successful handler triggers `COMPLETE` when an event bus is configured. Manual and dependent runs use the same database claim mechanism as scheduled runs.
+With an event bus, `COMPLETE` is sent after the handler succeeds and the scheduler saves the completion. Manual and dependent runs also claim execution through the database.
 
-Example Implementation
-
-**Example**
+The in-process example below illustrates the interface. Use a transport shared by the nodes to deliver events across processes.
 
 ```java
 import java.util.concurrent.CopyOnWriteArrayList;
