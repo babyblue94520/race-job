@@ -1,5 +1,6 @@
 package pers.clare.racejob.impl;
 
+import pers.clare.racejob.metrics.JobExecutionResult;
 import pers.clare.racejob.metrics.JobExecutionStats;
 import pers.clare.racejob.metrics.RaceJobMetricsProvider;
 import pers.clare.racejob.metrics.RaceJobStats;
@@ -55,6 +56,7 @@ final class RaceJobMetricsCollector implements RaceJobMetricsProvider {
 
     // Each context owns an accumulator so an old execution can finish after its job is removed.
     static final class JobMetrics {
+        private final Map<JobExecutionResult, Long> executionCounts = new HashMap<>();
         private int running;
         private long successes;
         private long failures;
@@ -78,9 +80,13 @@ final class RaceJobMetricsCollector implements RaceJobMetricsProvider {
             }
         }
 
+        synchronized void recordExecutionResult(JobExecutionResult result) {
+            executionCounts.merge(result, 1L, Long::sum);
+        }
+
         private synchronized JobExecutionStats snapshot() {
             return new JobExecutionStats(running, successes, failures, totalDurationNanos,
-                    lastCompletedTime, lastSuccessTime);
+                    lastCompletedTime, lastSuccessTime, executionCounts);
         }
     }
 }

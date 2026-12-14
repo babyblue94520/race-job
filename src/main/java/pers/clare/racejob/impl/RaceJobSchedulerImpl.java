@@ -15,6 +15,8 @@ import pers.clare.racejob.constant.RaceEventType;
 import pers.clare.racejob.constant.RaceJobState;
 import pers.clare.racejob.exception.RaceJobException;
 import pers.clare.racejob.function.RaceJobHandler;
+import pers.clare.racejob.metrics.JobExecutionResult;
+import pers.clare.racejob.metrics.JobExecutionResult.CompletionOutcome;
 import pers.clare.racejob.metrics.RaceJobMetricsProvider;
 import pers.clare.racejob.util.JobUtil;
 import pers.clare.racejob.vo.RaceJob;
@@ -326,7 +328,6 @@ public class RaceJobSchedulerImpl implements RaceJobScheduler, InitializingBean,
         if (jobHandler == null) return true;
         if (!jobContext.tryExecute()) return true;
 
-        boolean executed = false;
         int otherAttempts = executionAttemptsInFlight.getAndIncrement();
         try {
             delayExecute(otherAttempts);
@@ -355,6 +356,24 @@ public class RaceJobSchedulerImpl implements RaceJobScheduler, InitializingBean,
             if (compete == 0) return true;
 
             jobContext.start(claimTime);
+            if (executeClaimedJob(jobContext, job, jobHandler, instance, claimTime)) {
+                handleJobCompletion(jobKey, startTime);
+            }
+        } catch (Exception e) {
+            metrics.recordExecutionError();
+            log.error(e.getMessage(), e);
+        } finally {
+            jobContext.end();
+            executionAttemptsInFlight.decrementAndGet();
+        }
+        return true;
+    }
+
+    private boolean executeClaimedJob(RaceJobContext jobContext, RaceJob job, RaceJobHandler jobHandler,
+                                      String instance, long claimTime) {
+        boolean executed = false;
+        CompletionOutcome completionOutcome = CompletionOutcome.NOT_ATTEMPTED;
+        try {
             try {
                 long handlerStartNanos = metrics.startHandler(jobContext);
                 try {
@@ -370,21 +389,20 @@ public class RaceJobSchedulerImpl implements RaceJobScheduler, InitializingBean,
                 log.error(e.getMessage(), e);
             }
 
+            RaceJobKey jobKey = job.toKey();
+            completionOutcome = CompletionOutcome.WRITE_ERROR;
             int finished = jobStore.finish(instance, jobKey, claimTime, System.currentTimeMillis());
             if (finished == 0) {
+                completionOutcome = CompletionOutcome.CLAIM_LOST;
                 metrics.recordExecutionError();
                 log.warn("Job {} no longer owns execution {}", jobKey, claimTime);
-            } else if (executed) {
-                handleJobCompletion(jobKey, startTime);
+                return false;
             }
-        } catch (Exception e) {
-            metrics.recordExecutionError();
-            log.error(e.getMessage(), e);
+            completionOutcome = CompletionOutcome.RECORDED;
+            return executed;
         } finally {
-            jobContext.end();
-            executionAttemptsInFlight.decrementAndGet();
+            jobContext.getMetrics().recordExecutionResult(new JobExecutionResult(executed, completionOutcome));
         }
-        return true;
     }
 
     private long getNextTime(RaceJob job) {
