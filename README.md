@@ -249,6 +249,7 @@ public class RaceJobMonitor {
 | `jobs` | Statistics for locally tracked jobs, keyed by group and name |
 | `runningCount`, `successCount`, `failureCount` | Active handlers and cumulative successful and failed handler calls for a job |
 | `totalDurationNanos`, `lastCompletedTime`, `lastSuccessTime` | Cumulative handler time in nanoseconds and the latest completion and success timestamps in Unix epoch milliseconds. A timestamp is zero until the corresponding event occurs. |
+| `executionCounts` | One count per handler invocation, grouped by handler outcome and completion-write outcome (`RECORDED`, `WRITE_ERROR`, `CLAIM_LOST`, or `NOT_ATTEMPTED`). |
 
 Only the node that acquires the job and invokes its handler updates the handler statistics. A successful handler followed by a failed database write increments both the handler success count and the scheduler's execution error count. Scheduler counters reset on restart. A job's counters reset when the job is removed from the local scheduler.
 

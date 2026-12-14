@@ -213,6 +213,7 @@ public class RaceJobMonitor {
 | `jobs` | 依任務的 `group` 和 `name` 提供目前本機追蹤的任務統計 |
 | 每個任務的 `runningCount`、`successCount`、`failureCount` | 正在執行的 handler 數，以及 handler 成功、失敗的累計次數 |
 | 每個任務的 `totalDurationNanos`、`lastCompletedTime`、`lastSuccessTime` | handler 的累計耗時（奈秒）、最近完成及最近成功時間（Unix epoch 毫秒，尚未發生時為 0） |
+| 每個任務的 `executionCounts` | 每次呼叫 handler 累計一筆，依 handler 結果和完成狀態寫入結果分組。寫入結果有 `RECORDED`（已寫回）、`WRITE_ERROR`（寫回出錯）、`CLAIM_LOST`（認領已失效）及 `NOT_ATTEMPTED`（未嘗試寫回）。 |
 
 只有取得執行權並實際呼叫 handler 的節點會累計該次執行。若 handler 成功但資料庫寫回失敗，handler 成功次數和執行流程錯誤次數都會增加。任務從本機排程器移除後，其統計也會移除。統計保存在記憶體中，重啟後重新累計。
 
