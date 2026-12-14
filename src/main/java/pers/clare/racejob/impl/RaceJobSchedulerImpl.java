@@ -356,7 +356,7 @@ public class RaceJobSchedulerImpl implements RaceJobScheduler, InitializingBean,
             if (compete == 0) return true;
 
             jobContext.start(claimTime);
-            if (executeClaimedJob(jobContext, job, jobHandler, instance, claimTime)) {
+            if (executeClaimedJob(jobContext, job, jobHandler, instance, jobKey, claimTime)) {
                 handleJobCompletion(jobKey, startTime);
             }
         } catch (Exception e) {
@@ -370,7 +370,7 @@ public class RaceJobSchedulerImpl implements RaceJobScheduler, InitializingBean,
     }
 
     private boolean executeClaimedJob(RaceJobContext jobContext, RaceJob job, RaceJobHandler jobHandler,
-                                      String instance, long claimTime) {
+                                      String instance, RaceJobKey jobKey, long claimTime) {
         boolean executed = false;
         CompletionOutcome completionOutcome = CompletionOutcome.NOT_ATTEMPTED;
         try {
@@ -389,7 +389,6 @@ public class RaceJobSchedulerImpl implements RaceJobScheduler, InitializingBean,
                 log.error(e.getMessage(), e);
             }
 
-            RaceJobKey jobKey = job.toKey();
             completionOutcome = CompletionOutcome.WRITE_ERROR;
             int finished = jobStore.finish(instance, jobKey, claimTime, System.currentTimeMillis());
             if (finished == 0) {

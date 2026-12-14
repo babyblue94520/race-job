@@ -94,6 +94,21 @@ class RaceJobRecoveryTest {
     }
 
     @Test
+    void finishesWithTheClaimedKeyWhenTheHandlerRenamesTheJob() {
+        var job = JOB.toBuilder().build();
+        var claimedKey = job.toKey();
+        load(job);
+        when(store.find(anyString(), eq(claimedKey))).thenReturn(null, job);
+        when(store.competeRequested(anyString(), eq(claimedKey), anyLong(), anyLong(), anyLong())).thenReturn(1);
+        scheduler.add(job);
+        scheduler.registerHandler(job.getKey(), current -> current.setName("renamed"));
+
+        scheduler.execute(claimedKey);
+
+        verify(store).finish(anyString(), eq(claimedKey), anyLong(), anyLong());
+    }
+
+    @Test
     void doesNotPublishCompletionAfterLosingOwnership() {
         RaceJobEventBus eventBus = mock(RaceJobEventBus.class);
         var clustered = new RaceJobSchedulerImpl(properties, store, eventBus);
