@@ -44,6 +44,7 @@
         <assertj.version>3.27.7</assertj.version>
         <snakeyaml.version>2.7</snakeyaml.version>
         <h2.version>2.5.252</h2.version>
+        <objenesis.version>3.6</objenesis.version>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     </properties>
 
@@ -68,6 +69,12 @@
                 <groupId>org.yaml</groupId>
                 <artifactId>snakeyaml</artifactId>
                 <version>${snakeyaml.version}</version>
+            </dependency>
+            <!-- Override the Objenesis version brought in by Mockito for CVE-2026-116486. -->
+            <dependency>
+                <groupId>org.objenesis</groupId>
+                <artifactId>objenesis</artifactId>
+                <version>${objenesis.version}</version>
             </dependency>
             <dependency>
                 <groupId>org.springframework.boot</groupId>
