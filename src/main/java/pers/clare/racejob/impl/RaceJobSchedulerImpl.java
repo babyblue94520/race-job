@@ -371,16 +371,16 @@ public class RaceJobSchedulerImpl implements RaceJobScheduler, InitializingBean,
 
     private boolean executeClaimedJob(RaceJobContext jobContext, RaceJob job, RaceJobHandler jobHandler,
                                       String instance, RaceJobKey jobKey, long claimTime) {
-        boolean executed = false;
+        boolean handlerSucceeded = false;
         CompletionOutcome completionOutcome = CompletionOutcome.NOT_ATTEMPTED;
         try {
             try {
                 long handlerStartNanos = metrics.startHandler(jobContext);
                 try {
                     jobHandler.execute(job);
-                    executed = true;
+                    handlerSucceeded = true;
                 } finally {
-                    metrics.finishHandler(jobContext, executed, handlerStartNanos);
+                    metrics.finishHandler(jobContext, handlerSucceeded, handlerStartNanos);
                 }
             } catch (Exception e) {
                 if (Boolean.TRUE.equals(properties.getAbortOnError())) {
@@ -398,9 +398,9 @@ public class RaceJobSchedulerImpl implements RaceJobScheduler, InitializingBean,
                 return false;
             }
             completionOutcome = CompletionOutcome.RECORDED;
-            return executed;
+            return handlerSucceeded;
         } finally {
-            jobContext.getMetrics().recordExecutionResult(new JobExecutionResult(executed, completionOutcome));
+            jobContext.getMetrics().recordExecutionResult(new JobExecutionResult(handlerSucceeded, completionOutcome));
         }
     }
 
