@@ -48,11 +48,11 @@ flowchart TD
 
 請依應用程式的 Spring Boot 版本選擇 Race Job。
 
-| Spring Boot | Race Job 所需的最低 Java 版本 | Race Job 版本 |
-| --- | --- | --- |
+| Spring Boot | Race Job 所需的最低 Java 版本 | Race Job 版本                     |
+| --- | --- |---------------------------------|
 | 2.7.x | 11 | Maven Central 的 `2.0.2-RELEASE` |
 | 3.5.x | 17 | Maven Central 的 `3.0.0-RELEASE` |
-| 4.2.x | 17 | Maven Central 的 `4.0.0-RELEASE` |
+| 4.2.x | 17 | Maven Central 的 `4.0.2-RELEASE` |
 
 ## 🚀 快速上手
 

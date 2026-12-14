@@ -4,7 +4,7 @@
     <modelVersion>4.0.0</modelVersion>
     <groupId>io.github.babyblue94520</groupId>
     <artifactId>race-job</artifactId>
-    <version>4.0.0-RELEASE</version>
+    <version>4.0.2-RELEASE</version>
     <name>race-job</name>
     <description>A Java scheduling library that distributes jobs across application instances while minimizing duplicate execution.</description>
     <packaging>jar</packaging>
