@@ -6,7 +6,7 @@
     <artifactId>race-job</artifactId>
     <version>4.0.0-RELEASE</version>
     <name>race-job</name>
-    <description>A distributed competitive job system where, in a clustered environment, each job is guaranteed to be executed by only one instance.</description>
+    <description>A Java scheduling library that distributes jobs across application instances while minimizing duplicate execution.</description>
     <packaging>jar</packaging>
 
     <url>https://github.com/babyblue94520/race-job</url>
