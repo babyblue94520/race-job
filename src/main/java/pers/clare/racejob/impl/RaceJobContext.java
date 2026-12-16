@@ -2,7 +2,7 @@ package pers.clare.racejob.impl;
 
 import lombok.Getter;
 import lombok.extern.log4j.Log4j2;
-import pers.clare.racejob.vo.RaceJob;
+import pers.clare.racejob.vo.RaceJobEntity;
 
 import java.util.Objects;
 import java.util.concurrent.ScheduledFuture;
@@ -11,7 +11,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 @Log4j2
 @Getter
 class RaceJobContext {
-    private volatile RaceJob job;
+    private volatile RaceJobEntity job;
     private ScheduledFuture<?> future;
     private volatile String cron;
     private volatile String timezone;
@@ -21,7 +21,7 @@ class RaceJobContext {
 
     private final RaceJobMetricsCollector.JobMetrics metrics = new RaceJobMetricsCollector.JobMetrics();
 
-    synchronized void updateJob(RaceJob job) {
+    synchronized void updateJob(RaceJobEntity job) {
         this.job = job;
         if (Objects.equals(this.cron, this.job.getCron())
             && Objects.equals(this.timezone, this.job.getTimezone())

@@ -1,7 +1,8 @@
 package pers.clare.racejob.function;
 
-import pers.clare.racejob.vo.RaceJob;
+import pers.clare.racejob.vo.RaceJobSnapshot;
 
+@FunctionalInterface
 public interface RaceJobHandler {
-    void execute(RaceJob raceJob) throws InterruptedException;
+    void execute(RaceJobSnapshot job) throws InterruptedException;
 }

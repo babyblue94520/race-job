@@ -7,12 +7,13 @@ import org.springframework.jdbc.datasource.embedded.EmbeddedDatabase;
 import org.springframework.jdbc.datasource.embedded.EmbeddedDatabaseBuilder;
 import org.springframework.jdbc.datasource.embedded.EmbeddedDatabaseType;
 import pers.clare.racejob.constant.RaceJobState;
-import pers.clare.racejob.vo.RaceJob;
+import pers.clare.racejob.vo.RaceJobEntity;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 class JdbcRaceJobOwnershipTest {
-    private final RaceJob job = RaceJob.builder().group("billing").name("close").key("close").build();
+    private final RaceJobEntity job = new RaceJobEntity("billing", "close", "close", 1,
+            "", "", "", "", true, "{}");
     private EmbeddedDatabase database;
     private JdbcRaceJobStoreImpl first;
     private JdbcRaceJobStoreImpl second;

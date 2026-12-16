@@ -1,6 +1,6 @@
 package pers.clare.racejob;
 
-import pers.clare.racejob.vo.RaceJob;
+import pers.clare.racejob.vo.RaceJobEntity;
 import pers.clare.racejob.vo.RaceJobKey;
 import pers.clare.racejob.vo.RaceJobStatus;
 
@@ -8,20 +8,20 @@ import java.util.List;
 
 @SuppressWarnings("UnusedReturnValue")
 public interface RaceJobStore {
-    List<RaceJob> findAll(String instance);
+    List<RaceJobEntity> findAll(String instance);
 
-    List<RaceJob> findAll(String instance, String group);
+    List<RaceJobEntity> findAll(String instance, String group);
 
-    RaceJob find(String instance, RaceJobKey jobKey);
+    RaceJobEntity find(String instance, RaceJobKey jobKey);
 
-    void insert(String instance, RaceJob job, long nextTime);
+    void insert(String instance, RaceJobEntity job, long nextTime);
 
-    void update(String instance, RaceJob job, long nextTime);
+    void update(String instance, RaceJobEntity job, long nextTime);
 
-    void updateActive(String instance, RaceJob job, long activeTime);
+    void updateActive(String instance, RaceJobEntity job, long activeTime);
 
     /** Updates the heartbeat for the execution identified by its claim time. */
-    default void updateActive(String instance, RaceJob job, long claimTime, long activeTime) {
+    default void updateActive(String instance, RaceJobEntity job, long claimTime, long activeTime) {
         updateActive(instance, job, activeTime);
     }
 

@@ -1,5 +1,8 @@
 package pers.clare.racejob.impl;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.management.OperatingSystemMXBean;
 import lombok.extern.log4j.Log4j2;
 import org.springframework.beans.factory.DisposableBean;
@@ -20,12 +23,17 @@ import pers.clare.racejob.metrics.JobExecutionResult.CompletionOutcome;
 import pers.clare.racejob.metrics.RaceJobMetricsProvider;
 import pers.clare.racejob.util.JobUtil;
 import pers.clare.racejob.vo.RaceJob;
+import pers.clare.racejob.vo.RaceJobEntity;
 import pers.clare.racejob.vo.RaceJobKey;
+import pers.clare.racejob.vo.RaceJobSnapshot;
 import pers.clare.racejob.vo.RaceJobStatus;
 
 import java.lang.management.ManagementFactory;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.*;
@@ -34,6 +42,9 @@ import java.util.concurrent.atomic.AtomicInteger;
 @Log4j2
 @SuppressWarnings("unused")
 public class RaceJobSchedulerImpl implements RaceJobScheduler, InitializingBean, DisposableBean, CommandLineRunner {
+    private static final ObjectMapper om = new ObjectMapper();
+    private static final TypeReference<Map<String, Object>> DATA_TYPE = new TypeReference<>() {};
+
     protected static final String EVENT_SPLIT = "\n";
 
     private final ConcurrentMap<RaceJobKey, RaceJobContext> jobContextMap = new ConcurrentHashMap<>();
@@ -125,43 +136,80 @@ public class RaceJobSchedulerImpl implements RaceJobScheduler, InitializingBean,
 
     @Override
     public List<RaceJob> findAll() {
-        return jobStore.findAll(getInstance());
+        return toJobs(jobStore.findAll(getInstance()));
     }
 
     @Override
     public List<RaceJob> findAll(String group) {
-        return jobStore.findAll(getInstance(), group);
+        return toJobs(jobStore.findAll(getInstance(), group));
     }
 
     @Override
     public RaceJob find(RaceJobKey jobKey) {
-        return jobStore.find(getInstance(), jobKey);
+        RaceJobEntity entity = jobStore.find(getInstance(), jobKey);
+        return entity == null ? null : toJob(entity);
     }
 
+    static RaceJobEntity toEntity(RaceJob job) {
+        try {
+            return new RaceJobEntity(job.getGroup(), job.getName(), job.getKey(), job.getVersion(),
+                    job.getTimezone(), job.getDescription(), job.getCron(), job.getDependsKey(), job.getEnabled(),
+                    om.writeValueAsString(job.getData()));
+        } catch (JsonProcessingException e) {
+            throw new RaceJobException(e);
+        }
+    }
+
+    private static Map<String, Object> readData(RaceJobEntity entity) {
+        try {
+            return om.readValue(entity.getData(), DATA_TYPE);
+        } catch (JsonProcessingException e) {
+            throw new RaceJobException(e);
+        }
+    }
+
+    private static List<RaceJob> toJobs(List<RaceJobEntity> entities) {
+        List<RaceJob> jobs = new ArrayList<>(entities.size());
+        for (RaceJobEntity entity : entities) {
+            jobs.add(toJob(entity));
+        }
+        return jobs;
+    }
+
+    private static RaceJob toJob(RaceJobEntity entity) {
+        return new RaceJob(entity.getGroup(), entity.getName(), entity.getKey(), entity.getVersion(),
+                entity.getTimezone(), entity.getDescription(), entity.getCron(), entity.getDependsKey(),
+                entity.getEnabled(), readData(entity));
+    }
+
+    @Override
     public void add(RaceJob job) {
         if (job == null) return;
-        long nextTime = getNextTime(job);
-        RaceJob oldJob = jobStore.find(getInstance(), job.toKey());
+        String instance = getInstance();
+        RaceJobKey jobKey = job.toKey();
+        RaceJobEntity oldJob = jobStore.find(instance, jobKey);
+        if (oldJob != null && job.getVersion() <= oldJob.getVersion()) return;
+
+        RaceJobEntity entity = toEntity(job);
+        long nextTime = getNextTime(entity);
         if (oldJob == null) {
             try {
-                jobStore.insert(getInstance(), job, nextTime);
+                jobStore.insert(instance, entity, nextTime);
             } catch (RaceJobException e) {
                 try {
-                    // retry update
-                    jobStore.update(getInstance(), job, nextTime);
+                    // Another node may have inserted the job since the lookup.
+                    jobStore.update(instance, entity, nextTime);
                 } catch (RaceJobException ex) {
                     throw e;
                 }
             }
-        } else if (Integer.compare(job.getVersion(), oldJob.getVersion()) == 1) {
-            jobStore.update(getInstance(), job, nextTime);
         } else {
-            return;
+            jobStore.update(instance, entity, nextTime);
         }
-        job = jobStore.find(getInstance(), job.toKey());
-        if (job == null) return;
-        reload(job);
-        publishJobChangeEvent(job.toKey());
+        RaceJobEntity saved = jobStore.find(instance, jobKey);
+        if (saved == null) return;
+        reload(saved);
+        publishJobChangeEvent(saved.toKey());
     }
 
     public void remove(RaceJobKey jobKey) {
@@ -191,10 +239,22 @@ public class RaceJobSchedulerImpl implements RaceJobScheduler, InitializingBean,
 
     @Override
     public void execute(RaceJobKey jobKey) {
+        long requestTime = System.currentTimeMillis();
         if (eventBus == null) {
-            handleLocalJobExecution(jobKey, System.currentTimeMillis());
+            handleLocalJobExecution(jobKey, requestTime, requestTime);
         } else {
-            publishJobExecutionEvent(jobKey);
+            publishEvent(RaceEventType.EXECUTE, jobKey.getGroup(), jobKey.getName(), String.valueOf(requestTime));
+        }
+    }
+
+    @Override
+    public void execute(RaceJobKey jobKey, long scheduledTime) {
+        long requestTime = System.currentTimeMillis();
+        if (eventBus == null) {
+            handleLocalJobExecution(jobKey, requestTime, scheduledTime);
+        } else {
+            publishEvent(RaceEventType.EXECUTE_WITH_SCHEDULED_TIME, jobKey.getGroup(), jobKey.getName(),
+                    requestTime + ":" + scheduledTime);
         }
     }
 
@@ -214,9 +274,9 @@ public class RaceJobSchedulerImpl implements RaceJobScheduler, InitializingBean,
         }
     }
 
-    private void clearNotExists(List<RaceJob> jobs) {
+    private void clearNotExists(List<RaceJobEntity> jobs) {
         Set<RaceJobKey> exists = new HashSet<>();
-        for (RaceJob job : jobs) {
+        for (RaceJobEntity job : jobs) {
             exists.add(job.toKey());
         }
         for (RaceJobKey jobKey : jobContextMap.keySet()) {
@@ -242,8 +302,8 @@ public class RaceJobSchedulerImpl implements RaceJobScheduler, InitializingBean,
     private void reload() {
         log.debug("reloading jobs");
         try {
-            List<RaceJob> jobs = jobStore.findAll(getInstance());
-            for (RaceJob job : jobs) {
+            List<RaceJobEntity> jobs = jobStore.findAll(getInstance());
+            for (RaceJobEntity job : jobs) {
                 reload(job);
             }
             clearNotExists(jobs);
@@ -254,7 +314,7 @@ public class RaceJobSchedulerImpl implements RaceJobScheduler, InitializingBean,
     }
 
     private void reload(RaceJobKey jobKey) throws RaceJobException {
-        RaceJob job = jobStore.find(getInstance(), jobKey);
+        RaceJobEntity job = jobStore.find(getInstance(), jobKey);
         if (job == null) {
             clear(jobKey);
         } else {
@@ -262,7 +322,7 @@ public class RaceJobSchedulerImpl implements RaceJobScheduler, InitializingBean,
         }
     }
 
-    private void reload(RaceJob job) {
+    private void reload(RaceJobEntity job) {
         var jobContext = jobContextMap
                 .computeIfAbsent(job.toKey(), key -> new RaceJobContext());
 
@@ -289,11 +349,12 @@ public class RaceJobSchedulerImpl implements RaceJobScheduler, InitializingBean,
             if (!jobContext.needSchedule()) return;
             long version = jobContext.getScheduleVersion();
             if (discontinue(jobContext, version)) return;
-            long delay = JobUtil.getNextDelay(jobContext.getCron(), jobContext.getTimezone());
+            long scheduledTime = JobUtil.getNextTime(jobContext.getCron(), jobContext.getTimezone());
+            long delay = scheduledTime - System.currentTimeMillis();
             var future = executor.schedule(() -> {
                 try {
                     if (discontinue(jobContext, version)) return;
-                    if (!doExecute(jobContext)) return;
+                    if (!doExecute(jobContext, scheduledTime, null)) return;
                     if (discontinue(jobContext, version)) return;
                 } finally {
                     jobContext.clearFuture(version);
@@ -314,16 +375,9 @@ public class RaceJobSchedulerImpl implements RaceJobScheduler, InitializingBean,
         return false;
     }
 
-    private boolean doExecute(RaceJobContext jobContext) {
-        return this.doExecute(jobContext, null);
-    }
-
-    /**
-     * @param executeTime Execution command time. schedule job is null.
-     */
-    private boolean doExecute(RaceJobContext jobContext, Long executeTime) {
+    private boolean doExecute(RaceJobContext jobContext, long scheduledTime, Long requestTime) {
         if (Boolean.FALSE.equals(properties.getExecutionEnabled())) return false;
-        RaceJob job = jobContext.getJob();
+        RaceJobEntity job = jobContext.getJob();
         RaceJobHandler jobHandler = jobHandlerMap.get(job.getKey());
         if (jobHandler == null) return true;
         if (!jobContext.tryExecute()) return true;
@@ -332,7 +386,7 @@ public class RaceJobSchedulerImpl implements RaceJobScheduler, InitializingBean,
         try {
             delayExecute(otherAttempts);
             long startTime = System.currentTimeMillis();
-            long claimTime = executeTime == null ? startTime : executeTime;
+            long claimTime = requestTime == null ? startTime : requestTime;
             String instance = getInstance();
             RaceJobKey jobKey = job.toKey();
 
@@ -342,7 +396,7 @@ public class RaceJobSchedulerImpl implements RaceJobScheduler, InitializingBean,
             long activeBefore = startTime - activeInterval - activeInterval / 2;
 
             int compete;
-            if (executeTime == null) {
+            if (requestTime == null) {
                 long nextTime = getNextTime(job);
                 if (Objects.equals(RaceJobState.EXECUTING, jobStatus.getState())) {
                     if (jobStatus.getLastActiveTime() > activeBefore) return true;
@@ -356,7 +410,7 @@ public class RaceJobSchedulerImpl implements RaceJobScheduler, InitializingBean,
             if (compete == 0) return true;
 
             jobContext.start(claimTime);
-            if (executeClaimedJob(jobContext, job, jobHandler, instance, jobKey, claimTime)) {
+            if (executeClaimedJob(jobContext, job, jobHandler, instance, jobKey, claimTime, scheduledTime)) {
                 handleJobCompletion(jobKey, startTime);
             }
         } catch (Exception e) {
@@ -369,23 +423,29 @@ public class RaceJobSchedulerImpl implements RaceJobScheduler, InitializingBean,
         return true;
     }
 
-    private boolean executeClaimedJob(RaceJobContext jobContext, RaceJob job, RaceJobHandler jobHandler,
-                                      String instance, RaceJobKey jobKey, long claimTime) {
+    private boolean executeClaimedJob(RaceJobContext jobContext, RaceJobEntity job, RaceJobHandler jobHandler,
+                                      String instance, RaceJobKey jobKey, long claimTime, long scheduledTime) {
         boolean handlerSucceeded = false;
         CompletionOutcome completionOutcome = CompletionOutcome.NOT_ATTEMPTED;
         try {
             try {
+                var snapshot = new RaceJobSnapshot(job.getGroup(), job.getName(), job.getKey(), job.getVersion(),
+                        job.getTimezone(), job.getDescription(), job.getCron(), job.getDependsKey(), job.getEnabled(),
+                        Collections.unmodifiableMap(readData(job)), scheduledTime);
                 long handlerStartNanos = metrics.startHandler(jobContext);
                 try {
-                    jobHandler.execute(job);
+                    jobHandler.execute(snapshot);
                     handlerSucceeded = true;
+                } catch (Exception e) {
+                    if (Boolean.TRUE.equals(properties.getAbortOnError())) {
+                        jobHandlerMap.remove(job.getKey(), jobHandler);
+                    }
+                    log.error(e.getMessage(), e);
                 } finally {
                     metrics.finishHandler(jobContext, handlerSucceeded, handlerStartNanos);
                 }
             } catch (Exception e) {
-                if (Boolean.TRUE.equals(properties.getAbortOnError())) {
-                    jobHandlerMap.remove(job.getKey(), jobHandler);
-                }
+                metrics.recordExecutionError();
                 log.error(e.getMessage(), e);
             }
 
@@ -404,17 +464,17 @@ public class RaceJobSchedulerImpl implements RaceJobScheduler, InitializingBean,
         }
     }
 
-    private long getNextTime(RaceJob job) {
+    private long getNextTime(RaceJobEntity job) {
         if (StringUtils.hasLength(job.getCron())) {
             return JobUtil.getNextTime(job.getCron(), job.getTimezone());
         }
         return 0L;
     }
 
-    private void handleLocalJobExecution(RaceJobKey jobKey, Long time) {
+    private void handleLocalJobExecution(RaceJobKey jobKey, long requestTime, long scheduledTime) {
         RaceJobContext jobContext = jobContextMap.get(jobKey);
         if (jobContext == null) return;
-        doExecute(jobContext, time);
+        doExecute(jobContext, scheduledTime, requestTime);
     }
 
     private void handleJobCompletion(RaceJobKey jobKey, Long time) {
@@ -434,16 +494,12 @@ public class RaceJobSchedulerImpl implements RaceJobScheduler, InitializingBean,
         for (RaceJobKey value : map.values()) {
             RaceJobContext context = jobContextMap.get(value);
             if (context == null) continue;
-            executor.submit(() -> doExecute(context, time));
+            executor.submit(() -> doExecute(context, time, time));
         }
     }
 
     private void publishJobChangeEvent(RaceJobKey jobKey) {
         publishEvent(RaceEventType.CHANGE, jobKey.getGroup(), jobKey.getName());
-    }
-
-    private void publishJobExecutionEvent(RaceJobKey jobKey) {
-        publishEvent(RaceEventType.EXECUTE, jobKey.getGroup(), jobKey.getName(), String.valueOf(System.currentTimeMillis()));
     }
 
     private void publishJobCompletionEvent(RaceJobKey key, Long time) {
@@ -463,7 +519,12 @@ public class RaceJobSchedulerImpl implements RaceJobScheduler, InitializingBean,
                 reload(jobKey);
                 break;
             case RaceEventType.EXECUTE:
-                handleLocalJobExecution(jobKey, Long.valueOf(array[3]));
+                long requestTime = Long.parseLong(array[3]);
+                handleLocalJobExecution(jobKey, requestTime, requestTime);
+                break;
+            case RaceEventType.EXECUTE_WITH_SCHEDULED_TIME:
+                String[] times = array[3].split(":", 2);
+                handleLocalJobExecution(jobKey, Long.parseLong(times[0]), Long.parseLong(times[1]));
                 break;
             case RaceEventType.COMPLETE:
                 handleLocalJobCompletion(jobKey, Long.valueOf(array[3]));
@@ -489,7 +550,7 @@ public class RaceJobSchedulerImpl implements RaceJobScheduler, InitializingBean,
 
     private double getCpuUsage() {
         return ((OperatingSystemMXBean) ManagementFactory
-                .getOperatingSystemMXBean()).getSystemCpuLoad();
+                .getOperatingSystemMXBean()).getCpuLoad();
     }
 
     private void publishEvent(int type, String... args) {

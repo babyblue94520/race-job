@@ -56,5 +56,14 @@ public interface RaceJobScheduler {
      */
     void execute(RaceJobKey jobKey);
 
+    /**
+     * Triggers a job immediately and passes the supplied epoch-millisecond scheduled time to its handler.
+     *
+     * @throws UnsupportedOperationException if this scheduler implementation does not support a supplied time
+     */
+    default void execute(RaceJobKey jobKey, long scheduledTime) {
+        throw new UnsupportedOperationException("This scheduler does not support a supplied scheduled time");
+    }
+
 }
 

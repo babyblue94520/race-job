@@ -10,7 +10,7 @@ import java.util.Objects;
 @Setter
 @Builder(toBuilder = true)
 @NoArgsConstructor
-public class RaceJob {
+public class RaceJob extends JobIdentity {
     private String group;
     private String name;
     private String key;
@@ -26,6 +26,7 @@ public class RaceJob {
     private String dependsKey = "";
     @Builder.Default
     private Boolean enabled = true;
+    /** String keys with non-null String or boxed Java primitive values. */
     @Builder.Default
     private Map<String, Object> data = Collections.emptyMap();
 
@@ -77,10 +78,6 @@ public class RaceJob {
 
     public void setData(Map<String, Object> data) {
         this.data = Objects.requireNonNull(data, "data");
-    }
-
-    public RaceJobKey toKey() {
-        return new RaceJobKey(group, name);
     }
 
     @Override

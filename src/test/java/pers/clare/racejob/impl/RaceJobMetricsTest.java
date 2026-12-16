@@ -30,7 +30,7 @@ class RaceJobMetricsTest {
         RaceJobStore store = mock(RaceJobStore.class);
         RaceJob job = RaceJob.builder().group("billing").name("close").key("close").build();
         String instance = properties.getInstance();
-        when(store.find(instance, job.toKey())).thenReturn(null, job);
+        when(store.find(instance, job.toKey())).thenReturn(null, RaceJobSchedulerImpl.toEntity(job));
         when(store.getStatus(instance, job.toKey())).thenReturn(new RaceJobStatus(0, 0L, 0L, true));
         when(store.competeRequested(eq(instance), eq(job.toKey()), anyLong(), anyLong(), anyLong())).thenReturn(0, 1);
         when(store.finish(eq(instance), eq(job.toKey()), anyLong(), anyLong()))

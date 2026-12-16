@@ -1,8 +1,5 @@
 package pers.clare.racejob.impl;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.log4j.Log4j2;
 import org.springframework.beans.factory.InitializingBean;
 import pers.clare.racejob.RaceJobStore;
@@ -10,7 +7,7 @@ import pers.clare.racejob.RaceJobProperties;
 import pers.clare.racejob.constant.RaceJobState;
 import pers.clare.racejob.exception.RaceJobException;
 import pers.clare.racejob.util.DataSourceSchemaUtil;
-import pers.clare.racejob.vo.RaceJob;
+import pers.clare.racejob.vo.RaceJobEntity;
 import pers.clare.racejob.vo.RaceJobKey;
 import pers.clare.racejob.vo.RaceJobStatus;
 
@@ -22,7 +19,6 @@ import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
-import java.util.Map;
 
 @Log4j2
 public class JdbcRaceJobStoreImpl implements RaceJobStore, InitializingBean {
@@ -60,11 +56,6 @@ public class JdbcRaceJobStoreImpl implements RaceJobStore, InitializingBean {
 
     private static final String DELETE = "DELETE FROM race_job WHERE `instance` = ? AND `group` = ? AND `name` = ?";
 
-    private static final TypeReference<Map<String, Object>> DATA_TYPE = new TypeReference<>() {
-    };
-
-    private static final ObjectMapper om = new ObjectMapper();
-
     private final DataSource dataSource;
     private final int lockQueryTimeoutSeconds;
 
@@ -90,9 +81,9 @@ public class JdbcRaceJobStoreImpl implements RaceJobStore, InitializingBean {
     }
 
     @Override
-    public List<RaceJob> findAll(String instance) {
+    public List<RaceJobEntity> findAll(String instance) {
         if (instance == null) return Collections.emptyList();
-        List<RaceJob> result = new ArrayList<>();
+        List<RaceJobEntity> result = new ArrayList<>();
         try (
                 Connection connection = dataSource.getConnection();
                 PreparedStatement ps = connection.prepareStatement(FIND_ALL)
@@ -109,9 +100,9 @@ public class JdbcRaceJobStoreImpl implements RaceJobStore, InitializingBean {
     }
 
     @Override
-    public List<RaceJob> findAll(String instance, String group) {
+    public List<RaceJobEntity> findAll(String instance, String group) {
         if (instance == null || group == null) return Collections.emptyList();
-        List<RaceJob> result = new ArrayList<>();
+        List<RaceJobEntity> result = new ArrayList<>();
         try (Connection connection = dataSource.getConnection(); PreparedStatement ps = connection.prepareStatement(FIND_ALL_BY_GROUP)) {
             ps.setString(1, instance);
             ps.setString(2, group);
@@ -126,7 +117,7 @@ public class JdbcRaceJobStoreImpl implements RaceJobStore, InitializingBean {
     }
 
     @Override
-    public RaceJob find(String instance, RaceJobKey jobKey) {
+    public RaceJobEntity find(String instance, RaceJobKey jobKey) {
         Connection connection = null;
         try {
             connection = dataSource.getConnection();
@@ -142,31 +133,21 @@ public class JdbcRaceJobStoreImpl implements RaceJobStore, InitializingBean {
     }
 
     @Override
-    public void insert(String instance, RaceJob entity, long nextTime) {
-        try {
-            String data = om.writeValueAsString(entity.getData());
-            executeUpdate(INSERT, instance, entity.getGroup(), entity.getName(), entity.getKey(), entity.getVersion(), entity.getTimezone(), entity.getDescription(), entity.getCron(), entity.getDependsKey(), nextTime, entity.getEnabled(), data);
-        } catch (RaceJobException e) {
-            throw e;
-        } catch (Exception e) {
-            throw new RaceJobException(e);
-        }
+    public void insert(String instance, RaceJobEntity entity, long nextTime) {
+        executeUpdate(INSERT, instance, entity.getGroup(), entity.getName(), entity.getKey(), entity.getVersion(),
+                entity.getTimezone(), entity.getDescription(), entity.getCron(), entity.getDependsKey(), nextTime,
+                entity.getEnabled(), entity.getData());
     }
 
     @Override
-    public void update(String instance, RaceJob entity, long nextTime) {
-        try {
-            String data = om.writeValueAsString(entity.getData());
-            executeUpdate(UPDATE, entity.getKey(), entity.getVersion(), entity.getTimezone(), entity.getDescription(), entity.getCron(), nextTime, entity.getDependsKey(), data, instance, entity.getGroup(), entity.getName(), entity.getVersion());
-        } catch (RaceJobException e) {
-            throw e;
-        } catch (Exception e) {
-            throw new RaceJobException(e);
-        }
+    public void update(String instance, RaceJobEntity entity, long nextTime) {
+        executeUpdate(UPDATE, entity.getKey(), entity.getVersion(), entity.getTimezone(), entity.getDescription(),
+                entity.getCron(), nextTime, entity.getDependsKey(), entity.getData(), instance, entity.getGroup(),
+                entity.getName(), entity.getVersion());
     }
 
     @Override
-    public void updateActive(String instance, RaceJob entity, long activeTime) {
+    public void updateActive(String instance, RaceJobEntity entity, long activeTime) {
         try {
             executeUpdate(UPDATE_ACTIVE, activeTime, instance, entity.getGroup(), entity.getName());
         } catch (RaceJobException e) {
@@ -177,7 +158,7 @@ public class JdbcRaceJobStoreImpl implements RaceJobStore, InitializingBean {
     }
 
     @Override
-    public void updateActive(String instance, RaceJob job, long claimTime, long activeTime) {
+    public void updateActive(String instance, RaceJobEntity job, long claimTime, long activeTime) {
         executeUpdate(UPDATE_OWNED_ACTIVE, activeTime, instance, job.getGroup(), job.getName(),
                 RaceJobState.EXECUTING, claimTime, activeTime);
     }
@@ -315,8 +296,9 @@ public class JdbcRaceJobStoreImpl implements RaceJobStore, InitializingBean {
         }
     }
 
-    private RaceJob to(ResultSet rs) throws SQLException, JsonProcessingException {
-        int index = 1;
-        return new RaceJob(rs.getString(index++), rs.getString(index++), rs.getString(index++), rs.getInt(index++), rs.getString(index++), rs.getString(index++), rs.getString(index++), rs.getString(index++), rs.getBoolean(index++), om.readValue(rs.getString(index), DATA_TYPE));
+    private RaceJobEntity to(ResultSet rs) throws SQLException {
+        return new RaceJobEntity(rs.getString("group"), rs.getString("name"), rs.getString("key"),
+                rs.getInt("version"), rs.getString("timezone"), rs.getString("description"), rs.getString("cron"),
+                rs.getString("depends_key"), rs.getBoolean("enabled"), rs.getString("data"));
     }
 }
