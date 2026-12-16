@@ -134,6 +134,12 @@ scheduler.registerHandler("job-key-1", (job) -> {
 });
 ```
 
+處理器會收到唯讀的 `RaceJobSnapshot`。`getScheduledTime()` 回傳 Unix epoch 毫秒。預設情況下，cron 任務取排定執行時間，手動任務取請求時間，相依任務取上游任務的開始時間。
+
+`job.data` 的鍵只支援 `String`，值只支援非空值（非 `null`）的 `String` 或 Java 基本型別的包裝類別（`Boolean`、`Byte`、`Short`、`Integer`、`Long`、`Float`、`Double`、`Character`）。例如 `.data(Map.of("currency", "TWD", "limit", 100))`。從 JSON 讀回後，字元會轉成字串，數值的包裝型別也可能改變。可透過 `Number` 取值，例如 `((Number) job.getData().get("limit")).intValue()`。
+
+呼叫 `scheduler.execute(jobKey, scheduledTime)` 會立即觸發任務，並將指定的 Unix epoch 毫秒傳給處理器。手動觸發仍以請求時間去重。分散式模式下，執行節點需支援此重載使用的事件類型，才能處理這些請求。
+
 ### 任務依賴 (Workflow)
 
 將 `dependsKey` 設為上游任務的 handler key。此例中的 `job-key-1` 是上一段範例註冊的 handler，`report` 則用於下游任務。

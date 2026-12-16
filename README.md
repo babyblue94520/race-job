@@ -48,9 +48,9 @@ Choose the Race Job version that matches your application's Spring Boot version.
 
 | Spring Boot | Minimum Java version for Race Job | Race Job version                 |
 | --- | --- |----------------------------------|
-| 2.7.x | 11 | `2.0.2-RELEASE` on Maven Central |
-| 3.5.x | 17 | `3.0.0-RELEASE` on Maven Central |
-| 4.2.x | 17 | `4.0.2-RELEASE` on Maven Central |
+| 2.7.x | 11 | `2.1.0-RELEASE` on Maven Central |
+| 3.5.x | 17 | `3.1.0-RELEASE` on Maven Central |
+| 4.2.x | 17 | `4.1.0-RELEASE` on Maven Central |
 
 ## 🚀 Quick Start
 1. Add Dependency
@@ -148,6 +148,12 @@ public class RaceJobHandlerRegister implements InitializingBean {
   }
 }
 ```
+Handlers receive a read-only `RaceJobSnapshot`. By default, `getScheduledTime()` returns epoch milliseconds for the planned cron fire time, the manual request time, or the upstream run's start time for a dependent job.
+
+`job.data` accepts only `String` keys and non-null `String` or boxed Java primitive values (`Boolean`, `Byte`, `Short`, `Integer`, `Long`, `Float`, `Double`, `Character`). For example, use `.data(Map.of("currency", "TWD", "limit", 100))`. JSON decoding returns characters as strings and can change numeric wrapper types. Read numbers through `Number`, for example `((Number) job.getData().get("limit")).intValue()`.
+
+Call `scheduler.execute(jobKey, scheduledTime)` to trigger a run immediately with your own epoch-millisecond scheduled time in the snapshot. The scheduler uses the request time to deduplicate manual triggers. In distributed mode, workers need support for this overload's event type to handle these requests.
+
 ### 🔗 Creating Dependent Jobs
 
 Set `dependsKey` to the upstream job's handler key. Here `key` refers to the handler from the previous example, and `report` is the handler for the dependent job.
