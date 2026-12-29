@@ -5,7 +5,7 @@ create table if not exists race_job
     `name`                  varchar(100)    not null default '',
     `key`                   varchar(100)    not null default '',
     `version`               int             not null default 1,
-    `timezone`              varchar(10)     not null default '',
+    `timezone`              varchar(64)     not null default '',
     `description`           varchar(200)    not null default '',
     `cron`                  varchar(200)    not null default '',
     `depends_key`           varchar(100)    not null default '',

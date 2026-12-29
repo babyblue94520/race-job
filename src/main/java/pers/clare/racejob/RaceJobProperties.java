@@ -43,6 +43,11 @@ public class RaceJobProperties {
     private Duration updateActiveInterval = Duration.parse("PT60S");
 
     /**
+     * Maximum time to wait at shutdown for running handlers to finish before interrupting them.
+     */
+    private Duration shutdownTimeout = Duration.parse("PT20S");
+
+    /**
      *  If true, aborts the task on exception; if false, exceptions are caught and execution continues.
      */
     private Boolean abortOnError = true;

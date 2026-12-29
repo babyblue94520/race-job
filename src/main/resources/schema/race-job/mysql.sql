@@ -5,7 +5,7 @@ CREATE TABLE IF NOT EXISTS `race_job`
     `name`                  varchar(100)    NOT NULL DEFAULT '',
     `key`                   varchar(100)    NOT NULL DEFAULT '',
     `version`               int             NOT NULL DEFAULT 1,
-    `timezone`              varchar(10)     NOT NULL DEFAULT '',
+    `timezone`              varchar(64)     NOT NULL DEFAULT '',
     `description`           varchar(200)    NOT NULL DEFAULT '',
     `cron`                  varchar(200)    NOT NULL DEFAULT '',
     `depends_key`           varchar(100)    NOT NULL DEFAULT '',

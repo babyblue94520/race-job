@@ -50,9 +50,9 @@ flowchart TD
 
 | Spring Boot | Race Job 所需的最低 Java 版本 | Race Job 版本                     |
 | --- | --- |---------------------------------|
-| 2.7.x | 11 | Maven Central 的 `2.0.2-RELEASE` |
-| 3.5.x | 17 | Maven Central 的 `3.0.0-RELEASE` |
-| 4.2.x | 17 | Maven Central 的 `4.0.2-RELEASE` |
+| 2.7.x | 11 | Maven Central 的 `2.1.0-RELEASE` |
+| 3.5.x | 17 | Maven Central 的 `3.1.0-RELEASE` |
+| 4.2.x | 17 | Maven Central 的 `4.1.0-RELEASE` |
 
 ## 🚀 快速上手
 
@@ -64,7 +64,7 @@ flowchart TD
 <dependency>
     <groupId>io.github.babyblue94520</groupId>
     <artifactId>race-job</artifactId>
-    <version>4.0.0-RELEASE</version>
+    <version>4.1.0-RELEASE</version>
 </dependency>
 ```
 
@@ -80,6 +80,7 @@ race-job:
   update-active-interval: 60000  # 執行中任務的活性檢索頻率
   execution-enabled: true        # 僅管理任務的節點設為 false
   abort-on-error: true           # 發生異常時是否自動移除 Handler
+  shutdown-timeout: 20000        # 關閉時等待執行中 handler 自然結束的上限，逾時才中斷
 ```
 
 自行建立 JDBC job store 時，可用 `new JdbcRaceJobStoreImpl(dataSource, properties.getLockQueryTimeoutSeconds())` 套用設定。
@@ -101,7 +102,7 @@ public class RaceJobConfig {
 
 *   **建立 (Create)**：若任務不存在則建立；若已存在且版本號相同，則不執行任何動作。
 *   **更新 (Update)**：必須增加 `version` (版本號) 才會觸發資料庫更新。
-*   **注意**：`enabled` 狀態無法透過 `add()` 方法修改，請使用 `enable()` / `disable()` 方法。
+*   **注意**：`enabled` 狀態無法透過 `add()` 方法修改，請使用 `enable()` / `disable()` 方法。停用的任務不會由 cron 或上游完成觸發，但仍可用 `execute()` 手動執行。
 
 ```java
 @Autowired
@@ -157,6 +158,8 @@ scheduler.add(RaceJob.builder()
         .build());
 ```
 
+上游每次完成都會觸發下游，除非下游在該次完成之後已經開始執行過。上游完成時若下游仍在執行，該次觸發會略過，因為排程器不會讓同一個任務重疊執行。`dependsKey` 設為任務自己的 handler key 時，不會觸發自己。
+
 ---
 
 ## 🌐 分散式模式 (Event Service)
@@ -177,7 +180,9 @@ flowchart LR
     class Reload,Manual,Dependents action
 ```
 
-有設定事件匯流排時，handler 成功且排程器完成狀態寫回後，才會發送 `COMPLETE`。手動觸發與依賴任務也透過資料庫取得執行權。
+有設定事件匯流排時，handler 成功且排程器完成狀態寫回後，才會發送 `COMPLETE`。手動觸發與依賴任務也透過資料庫取得執行權。由事件觸發的 handler 使用 `race-job.thread-count` 執行緒池，所有執行緒都忙碌時，手動請求會排隊等候。
+
+**從 4.1.0 或更早版本升級**：`COMPLETE` 的訊息格式已改變，新舊版本無法讀取對方的格式。請先停止共用同一個事件匯流排的所有節點，包含設定 `race-job.execution-enabled: false` 的管理節點，再啟動新版本。退回舊版時也一樣。若訊息系統會保留未送達的訊息，請在節點停止期間清除舊訊息。新舊版本混用時，事件監聽器會拋出例外，下游任務也會漏觸發。沒有設定事件匯流排的節點不受影響。
 
 ---
 
@@ -227,7 +232,23 @@ public class RaceJobMonitor {
 
 ---
 
+## 優雅關閉
+
+應用程式關閉時，排程器會先停止取得新任務，並等待執行中的 handler 結束且寫回完成狀態。之後 Spring 才會關閉資料來源、訊息連線等 Bean，因此 handler 在返回前都能正常使用它們。
+
+超過 `race-job.shutdown-timeout` 仍在執行的 handler 會被中斷，並再有 5 秒可以結束。請將上限設為需要保護的最長執行時間。Spring Boot 會等這段時間結束才停止 Web 伺服器，因此平台的強制終止時限（例如 Kubernetes 的 `terminationGracePeriodSeconds`）要大於 `race-job.shutdown-timeout`、上述 5 秒與 `spring.lifecycle.timeout-per-shutdown-phase` 的總和。程序若被強制終止就無法寫回完成狀態，其他節點要等心跳過期後才能接手。
+
+請勿在 handler 內關閉應用程式 context 或呼叫 `System.exit()`，否則關閉流程會一直等待該 handler 本身，直到逾時。
+
+---
+
 ## 💾 資料庫結構 (MySQL)
+
+由 4.1.0 或更早版本建立的資料表，`timezone` 欄位只有 10 個字元，無法存入 `Asia/Taipei` 等名稱。使用較長的時區名稱前請先加寬欄位，函式庫不會修改既有資料表。
+
+```sql
+ALTER TABLE `race_job` MODIFY `timezone` varchar(64) NOT NULL DEFAULT '';
+```
 
 ```sql
 CREATE TABLE IF NOT EXISTS `race_job`
@@ -237,7 +258,7 @@ CREATE TABLE IF NOT EXISTS `race_job`
     `name`                  varchar(100)    NOT NULL DEFAULT '',
     `key`                   varchar(100)    NOT NULL DEFAULT '',
     `version`               int             NOT NULL DEFAULT 1,
-    `timezone`              varchar(10)     NOT NULL DEFAULT '',
+    `timezone`              varchar(64)     NOT NULL DEFAULT '',
     `description`           varchar(200)    NOT NULL DEFAULT '',
     `cron`                  varchar(200)    NOT NULL DEFAULT '',
     `depends_key`           varchar(100)    NOT NULL DEFAULT '',

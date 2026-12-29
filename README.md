@@ -62,7 +62,7 @@ Choose the Race Job version that matches your application's Spring Boot version.
     <dependency>
         <groupId>io.github.babyblue94520</groupId>
         <artifactId>race-job</artifactId>
-        <version>4.0.0-RELEASE</version>
+        <version>4.1.0-RELEASE</version>
     </dependency>
     ```
 
@@ -78,6 +78,7 @@ Choose the Race Job version that matches your application's Spring Boot version.
       update-active-interval: 60000 # The running job periodically updates its last active timestamp
       execution-enabled: true # Set to false on management-only nodes
       abort-on-error: true # If true, aborts the task on exception
+      shutdown-timeout: 20000 # Maximum time to wait at shutdown for running handlers before interrupting them
     ```
 
     Applications that define their own JDBC job store can pass the setting to
@@ -102,7 +103,7 @@ Choose the Race Job version that matches your application's Spring Boot version.
 
 *   **Create**: If the job (defined by group and name) does not exist, it is inserted into the database.
 *   **Update**: If the job exists, it will only be updated if the provided `version` is **greater** than the current version in the database.
-*   **Important**: The `enabled` state cannot be modified through the `add()` method. Use `enable()` or `disable()` instead.
+*   **Important**: The `enabled` state cannot be modified through the `add()` method. Use `enable()` or `disable()` instead. A disabled job is skipped by its cron schedule and by upstream completions, but `execute()` still runs it.
 
 ```java
 @Autowired
@@ -171,6 +172,8 @@ scheduler.add(RaceJob.builder()
         .build());
 ```
 
+Each upstream completion starts the dependent job unless the dependent has already started since that completion. A dependent that is still running when its upstream completes skips that trigger, because the scheduler does not run the same job concurrently. A job that names its own handler key in `dependsKey` does not trigger itself.
+
 ### 🌐 Enable Distributed Mode with Event Service
 
 With a shared database, worker nodes coordinate scheduled runs and periodically reload job definitions. Add a `RaceJobEventBus` backed by your messaging system to broadcast job changes, manual execution requests, and completion events across nodes.
@@ -189,7 +192,9 @@ flowchart LR
     class Reload,Manual,Dependents action
 ```
 
-With an event bus, `COMPLETE` is sent after the handler succeeds and the scheduler saves the completion. Manual and dependent runs also claim execution through the database.
+With an event bus, `COMPLETE` is sent after the handler succeeds and the scheduler saves the completion. Manual and dependent runs also claim execution through the database. Event-triggered handlers use the `race-job.thread-count` pool, so a manual request waits while every worker thread is busy.
+
+**Upgrading from 4.1.0 or earlier:** the `COMPLETE` message format has changed, and neither side can read the other's format. Stop every node that shares the event bus, including nodes with `race-job.execution-enabled: false`, before you start the new version. Do the same for a rollback. If your messaging system keeps undelivered messages, discard the old ones while the nodes are stopped. In a mixed cluster the event listener throws and dependent jobs are missed. Nodes without an event bus are not affected.
 
 The in-process example below illustrates the interface. Use a transport shared by the nodes to deliver events across processes.
 
@@ -262,9 +267,25 @@ Only the node that acquires the job and invokes its handler updates the handler 
 To export with Micrometer or Prometheus, collect a fresh snapshot from each node. Publish `runningCount` as a gauge, and treat the success and failure counts as cumulative values that can reset. For intervals with completed executions and no counter reset, divide the increase in `totalDurationNanos` by the combined increase in `successCount` and `failureCount` to get the average handler duration in nanoseconds.
 
 
+## Graceful shutdown
+
+When the application context closes, the scheduler stops claiming jobs and waits for running handlers to finish and record their completion. Spring destroys data sources, messaging clients, and other beans after that, so handlers can use them until they return.
+
+Handlers that are still running after `race-job.shutdown-timeout` are interrupted and get 5 more seconds to stop. Set the timeout to the longest run you want to protect. Spring Boot stops the web server only after this wait, so the platform must allow more than `race-job.shutdown-timeout`, those 5 seconds, and `spring.lifecycle.timeout-per-shutdown-phase` combined before it kills the process, for example with `terminationGracePeriodSeconds` in Kubernetes. A killed process cannot record completion, so other nodes can take over the job only after its heartbeat expires.
+
+Do not close the application context or call `System.exit()` from a handler. Shutdown would wait for that same handler until the timeout expires.
+
+---
+
 ## 💾 Database Schema
 
 ### MySQL
+
+Tables created by 4.1.0 or earlier have a 10-character `timezone` column, which rejects names such as `Asia/Taipei`. Widen it before you use longer names. The library does not alter existing tables.
+
+```sql
+ALTER TABLE `race_job` MODIFY `timezone` varchar(64) NOT NULL DEFAULT '';
+```
 
 ```sql
 CREATE TABLE IF NOT EXISTS `race_job`
@@ -274,7 +295,7 @@ CREATE TABLE IF NOT EXISTS `race_job`
     `name`                  varchar(100)    NOT NULL DEFAULT '',
     `key`                   varchar(100)    NOT NULL DEFAULT '',
     `version`               int             NOT NULL DEFAULT 1,
-    `timezone`              varchar(10)     NOT NULL DEFAULT '',
+    `timezone`              varchar(64)     NOT NULL DEFAULT '',
     `description`           varchar(200)    NOT NULL DEFAULT '',
     `cron`                  varchar(200)    NOT NULL DEFAULT '',
     `depends_key`           varchar(100)    NOT NULL DEFAULT '',

@@ -2,6 +2,9 @@ package pers.clare.racejob.impl;
 
 import lombok.extern.log4j.Log4j2;
 import org.springframework.beans.factory.InitializingBean;
+import org.springframework.jdbc.core.RowMapper;
+import org.springframework.jdbc.datasource.TransactionAwareDataSourceProxy;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import pers.clare.racejob.RaceJobStore;
 import pers.clare.racejob.RaceJobProperties;
 import pers.clare.racejob.constant.RaceJobState;
@@ -25,9 +28,9 @@ public class JdbcRaceJobStoreImpl implements RaceJobStore, InitializingBean {
 
     private static final String FIND_ALL = "SELECT `group`,`name`,`key`,`version`,`timezone`,description,cron,depends_key,enabled,`data` FROM race_job WHERE `instance` = ?";
 
-    private static final String FIND_ALL_BY_GROUP = "SELECT `group`,`name`,`key`,`version`,`timezone`, description,cron,depends_key,enabled,`data` FROM race_job WHERE `instance` = ? AND `group` = ?";
+    private static final String FIND_ALL_BY_GROUP = FIND_ALL + " AND `group` = ?";
 
-    private static final String FIND = "SELECT `group`,`name`,`key`,`version`,`timezone`,description,cron,depends_key,enabled,`data` FROM race_job WHERE `instance` = ? AND `group` = ? AND `name` = ?";
+    private static final String FIND = FIND_ALL_BY_GROUP + " AND `name` = ?";
 
     private static final String FIND_STATUS = "SELECT state, next_time, last_active_time, enabled FROM race_job WHERE `instance` = ? AND `group` = ? AND `name` = ?";
 
@@ -83,53 +86,18 @@ public class JdbcRaceJobStoreImpl implements RaceJobStore, InitializingBean {
     @Override
     public List<RaceJobEntity> findAll(String instance) {
         if (instance == null) return Collections.emptyList();
-        List<RaceJobEntity> result = new ArrayList<>();
-        try (
-                Connection connection = dataSource.getConnection();
-                PreparedStatement ps = connection.prepareStatement(FIND_ALL)
-        ) {
-            ps.setString(1, instance);
-            ResultSet rs = ps.executeQuery();
-            while (rs.next()) {
-                result.add(to(rs));
-            }
-            return result;
-        } catch (Exception e) {
-            throw new RaceJobException(e);
-        }
+        return query(FIND_ALL, this::to, instance);
     }
 
     @Override
     public List<RaceJobEntity> findAll(String instance, String group) {
         if (instance == null || group == null) return Collections.emptyList();
-        List<RaceJobEntity> result = new ArrayList<>();
-        try (Connection connection = dataSource.getConnection(); PreparedStatement ps = connection.prepareStatement(FIND_ALL_BY_GROUP)) {
-            ps.setString(1, instance);
-            ps.setString(2, group);
-            ResultSet rs = ps.executeQuery();
-            while (rs.next()) {
-                result.add(to(rs));
-            }
-            return result;
-        } catch (Exception e) {
-            throw new RaceJobException(e);
-        }
+        return query(FIND_ALL_BY_GROUP, this::to, instance, group);
     }
 
     @Override
     public RaceJobEntity find(String instance, RaceJobKey jobKey) {
-        Connection connection = null;
-        try {
-            connection = dataSource.getConnection();
-            PreparedStatement ps = connection.prepareStatement(FIND);
-            setValue(ps, instance, jobKey.getGroup(), jobKey.getName());
-            ResultSet rs = ps.executeQuery();
-            return rs.next() ? to(rs) : null;
-        } catch (Exception e) {
-            throw new RaceJobException(e);
-        } finally {
-            close(connection);
-        }
+        return first(query(FIND, this::to, instance, jobKey.getGroup(), jobKey.getName()));
     }
 
     @Override
@@ -148,13 +116,7 @@ public class JdbcRaceJobStoreImpl implements RaceJobStore, InitializingBean {
 
     @Override
     public void updateActive(String instance, RaceJobEntity entity, long activeTime) {
-        try {
-            executeUpdate(UPDATE_ACTIVE, activeTime, instance, entity.getGroup(), entity.getName());
-        } catch (RaceJobException e) {
-            throw e;
-        } catch (Exception e) {
-            throw new RaceJobException(e);
-        }
+        executeUpdate(UPDATE_ACTIVE, activeTime, instance, entity.getGroup(), entity.getName());
     }
 
     @Override
@@ -211,33 +173,10 @@ public class JdbcRaceJobStoreImpl implements RaceJobStore, InitializingBean {
                 activeBefore);
     }
 
-    private int executeLockUpdate(String sql, Object... parameters) {
-        try (Connection connection = dataSource.getConnection();
-             PreparedStatement ps = connection.prepareStatement(sql)) {
-            if (lockQueryTimeoutSeconds > 0) {
-                ps.setQueryTimeout(lockQueryTimeoutSeconds);
-            }
-            setValue(ps, parameters);
-            return ps.executeUpdate();
-        } catch (Exception e) {
-            throw new RaceJobException(e);
-        }
-    }
-
     @Override
     public int finish(String instance, RaceJobKey jobKey, long endTime) {
-        Connection connection = null;
-        try {
-            connection = dataSource.getConnection();
-            PreparedStatement ps = connection.prepareStatement(UPDATE_STATE);
-            setValue(ps, RaceJobState.WAITING, endTime, instance, jobKey.getGroup(), jobKey.getName());
-            return ps.executeUpdate();
-        } catch (Exception e) {
-            log.error(e.getMessage(), e);
-            throw new RaceJobException(e);
-        } finally {
-            close(connection);
-        }
+        return executeUpdate(UPDATE_STATE, RaceJobState.WAITING, endTime, instance, jobKey.getGroup(),
+                jobKey.getName());
     }
 
     @Override
@@ -247,37 +186,61 @@ public class JdbcRaceJobStoreImpl implements RaceJobStore, InitializingBean {
     }
 
     public RaceJobStatus getStatus(String instance, RaceJobKey jobKey) {
-        Connection connection = null;
-        try {
-            connection = dataSource.getConnection();
-            PreparedStatement ps = connection.prepareStatement(FIND_STATUS);
-            setValue(ps, instance, jobKey.getGroup(), jobKey.getName());
-            ResultSet rs = ps.executeQuery();
-            if (rs.next()) {
-                return new RaceJobStatus(rs.getInt(1), rs.getLong(2), rs.getLong(3), rs.getBoolean(4));
+        return first(query(FIND_STATUS, (rs, row) ->
+                        new RaceJobStatus(rs.getInt(1), rs.getLong(2), rs.getLong(3), rs.getBoolean(4)),
+                instance, jobKey.getGroup(), jobKey.getName()));
+    }
+
+    private <T> List<T> query(String sql, RowMapper<T> mapper, Object... parameters) {
+        try (Connection connection = dataSource.getConnection();
+             PreparedStatement ps = connection.prepareStatement(sql)) {
+            setValue(ps, parameters);
+            List<T> result = new ArrayList<>();
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    result.add(mapper.mapRow(rs, result.size()));
+                }
             }
-            return null;
+            return result;
         } catch (Exception e) {
-            log.error(e.getMessage(), e);
             throw new RaceJobException(e);
-        } finally {
-            close(connection);
         }
     }
 
+    private static <T> T first(List<T> rows) {
+        return rows.isEmpty() ? null : rows.get(0);
+    }
+
     private int executeUpdate(String sql, Object... parameters) {
+        return doUpdate(0, sql, parameters);
+    }
+
+    private int executeLockUpdate(String sql, Object... parameters) {
+        return doUpdate(lockQueryTimeoutSeconds, sql, parameters);
+    }
+
+    private int doUpdate(int timeoutSeconds, String sql, Object... parameters) {
         log.debug(sql);
-        Connection connection = null;
-        try {
-            connection = dataSource.getConnection();
-            PreparedStatement ps = connection.prepareStatement(sql);
+        try (Connection connection = dataSource.getConnection();
+             PreparedStatement ps = connection.prepareStatement(sql)) {
+            if (timeoutSeconds > 0) {
+                ps.setQueryTimeout(timeoutSeconds);
+            }
             setValue(ps, parameters);
-            return ps.executeUpdate();
+            int updated = ps.executeUpdate();
+            // Pools can disable auto-commit, in which case closing the connection would roll the update back.
+            if (!connection.getAutoCommit() && !joinsCallerTransaction()) {
+                connection.commit();
+            }
+            return updated;
         } catch (Exception e) {
             throw new RaceJobException(e);
-        } finally {
-            close(connection);
         }
+    }
+
+    private boolean joinsCallerTransaction() {
+        return dataSource instanceof TransactionAwareDataSourceProxy
+                && TransactionSynchronizationManager.isActualTransactionActive();
     }
 
     private void setValue(PreparedStatement ps, Object... parameters) throws SQLException {
@@ -287,16 +250,7 @@ public class JdbcRaceJobStoreImpl implements RaceJobStore, InitializingBean {
         }
     }
 
-    private void close(Connection connection) {
-        if (connection == null) return;
-        try {
-            connection.close();
-        } catch (SQLException e) {
-            log.error(e.getMessage(), e);
-        }
-    }
-
-    private RaceJobEntity to(ResultSet rs) throws SQLException {
+    private RaceJobEntity to(ResultSet rs, int row) throws SQLException {
         return new RaceJobEntity(rs.getString("group"), rs.getString("name"), rs.getString("key"),
                 rs.getInt("version"), rs.getString("timezone"), rs.getString("description"), rs.getString("cron"),
                 rs.getString("depends_key"), rs.getBoolean("enabled"), rs.getString("data"));
