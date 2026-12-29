@@ -52,7 +52,7 @@ flowchart TD
 | --- | --- |---------------------------------|
 | 2.7.x | 11 | Maven Central 的 `2.1.0-RELEASE` |
 | 3.5.x | 17 | Maven Central 的 `3.1.0-RELEASE` |
-| 4.2.x | 17 | Maven Central 的 `4.1.0-RELEASE` |
+| 4.2.x | 17 | Maven Central 的 `4.2.0-RELEASE` |
 
 ## 🚀 快速上手
 
@@ -64,7 +64,7 @@ flowchart TD
 <dependency>
     <groupId>io.github.babyblue94520</groupId>
     <artifactId>race-job</artifactId>
-    <version>4.1.0-RELEASE</version>
+    <version>4.2.0-RELEASE</version>
 </dependency>
 ```
 

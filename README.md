@@ -50,7 +50,7 @@ Choose the Race Job version that matches your application's Spring Boot version.
 | --- | --- |----------------------------------|
 | 2.7.x | 11 | `2.1.0-RELEASE` on Maven Central |
 | 3.5.x | 17 | `3.1.0-RELEASE` on Maven Central |
-| 4.2.x | 17 | `4.1.0-RELEASE` on Maven Central |
+| 4.2.x | 17 | `4.2.0-RELEASE` on Maven Central |
 
 ## 🚀 Quick Start
 1. Add Dependency
@@ -62,7 +62,7 @@ Choose the Race Job version that matches your application's Spring Boot version.
     <dependency>
         <groupId>io.github.babyblue94520</groupId>
         <artifactId>race-job</artifactId>
-        <version>4.1.0-RELEASE</version>
+        <version>4.2.0-RELEASE</version>
     </dependency>
     ```
 
